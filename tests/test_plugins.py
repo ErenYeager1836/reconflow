@@ -289,7 +289,8 @@ class TestPluginImplementations(unittest.TestCase):
         self.assertIn("-f", cmd)
         self.assertIn("json", cmd)
 
-        stdout = json.dumps([{"url": "https://example.com", "detected": True, "firewall": "Cloudflare"}]) + "\n"
+        waf_data = [{"url": "https://example.com", "detected": True, "firewall": "Cloudflare"}]
+        stdout = json.dumps(waf_data) + "\n"
         records = p.parse_output(stdout)
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["waf"], "Cloudflare")

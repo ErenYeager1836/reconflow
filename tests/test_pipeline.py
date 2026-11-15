@@ -109,9 +109,18 @@ class TestPipelineOrchestration(unittest.TestCase):
                 silent=True,
             )
             pipeline.context.subdomains = ["api.example.com"]
-            pipeline.context.live_hosts = [{"url": "https://api.example.com/admin", "status_code": 403}]
-            with patch("reconflow.cloud.check_bucket_access", return_value=(200, "public_listing")), \
-                 patch("reconflow.bypass.probe_url", return_value=(200, 100, "OK")):
+            pipeline.context.live_hosts = [
+                {"url": "https://api.example.com/admin", "status_code": 403}
+            ]
+            mock_bucket = patch(
+                "reconflow.cloud.check_bucket_access",
+                return_value=(200, "public_listing"),
+            )
+            mock_probe = patch(
+                "reconflow.bypass.probe_url",
+                return_value=(200, 100, "OK"),
+            )
+            with mock_bucket, mock_probe:
                 ctx = pipeline.run()
                 self.assertEqual(ctx.stage_status["permute"], "completed")
                 self.assertEqual(ctx.stage_status["cloud"], "completed")

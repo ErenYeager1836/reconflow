@@ -97,7 +97,9 @@ def check_url_bypass(
         if delay > 0:
             time.sleep(delay)
         headers = {header_name: header_val}
-        status, length, snippet = probe_url(url, headers=headers, timeout=timeout, request_fn=request_fn)
+        status, length, snippet = probe_url(
+            url, headers=headers, timeout=timeout, request_fn=request_fn
+        )
 
         # Successful bypass check: status changes to 200/204/302 from 401/403
         if status in (200, 204, 302) and status != original_status:
@@ -118,7 +120,9 @@ def check_url_bypass(
         # Send request to root with rewrite header pointing to target path
         root_url = f"{base}/"
         headers = {rewrite_header: path}
-        status, length, snippet = probe_url(root_url, headers=headers, timeout=timeout, request_fn=request_fn)
+        status, length, snippet = probe_url(
+            root_url, headers=headers, timeout=timeout, request_fn=request_fn
+        )
         if status in (200, 204, 302) and status != original_status:
             results.append({
                 "url": url,

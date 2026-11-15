@@ -843,7 +843,8 @@ def _run_scan(args):
             if bypass_findings:
                 print(f"[+] Discovered {len(bypass_findings)} potential 403/401 bypasses!")
                 for b in bypass_findings:
-                    print(f"    [!] {b['technique']} -> {b['url']} (Bypass Status: {b['bypass_status']})")
+                    msg = f"    [!] {b['technique']} -> {b['url']} (Status: {b['bypass_status']})"
+                    print(msg)
                     vuln_records.append({
                         "template_id": "forbidden-bypass",
                         "name": f"403 Forbidden Access Bypass ({b['type']})",
@@ -851,7 +852,10 @@ def _run_scan(args):
                         "host": domain,
                         "matched_at": b["url"],
                         "matcher_name": b["technique"],
-                        "description": f"Endpoint returned {b['original_status']}, but bypassed to {b['bypass_status']} via {b['technique']}",
+                        "description": (
+                            f"Endpoint returned {b['original_status']}, "
+                            f"but bypassed to {b['bypass_status']} via {b['technique']}"
+                        ),
                     })
             completed_stages.append("bypass")
             try:
@@ -936,7 +940,10 @@ def _run_scan(args):
                             "host": domain,
                             "matched_at": c["url"],
                             "matcher_name": c["access"],
-                            "description": f"Publicly accessible {c['provider']} bucket discovered: {c['url']}",
+                            "description": (
+                                f"Publicly accessible {c['provider']} bucket discovered: "
+                                f"{c['url']}"
+                            ),
                         })
             completed_stages.append("cloud")
             try:

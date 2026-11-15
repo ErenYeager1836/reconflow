@@ -5,7 +5,6 @@ admin-staging, test-vpn) from discovered subdomains with strict in-scope validat
 """
 
 from typing import Iterable, List, Optional, Set
-from urllib.parse import urlparse
 
 DEFAULT_WORDS = [
     # Environments
