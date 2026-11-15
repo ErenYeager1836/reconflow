@@ -250,7 +250,7 @@ def declutter_urls(urls: List[str], max_param_variants: int = 2) -> List[str]:
                 # Group parameter keys
                 param_keys = tuple(sorted(k.lower() for k, _ in param_pairs))
                 has_high_value = any(k in HIGH_VALUE_PARAMS for k in param_keys)
-                
+
                 # Build canonical query with sorted keys
                 sorted_pairs = sorted(param_pairs, key=lambda x: x[0].lower())
                 clean_query = urlencode(sorted_pairs)
@@ -294,4 +294,3 @@ def extract_parameters_from_urls(urls: List[str]) -> Dict[str, List[str]]:
             continue
 
     return {k: sorted(v) for k, v in param_map.items()}
-

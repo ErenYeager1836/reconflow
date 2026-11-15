@@ -370,7 +370,9 @@ class Pipeline:
                 from .permutation import generate_permutations
                 self.context.log("[*] Using native Python permutation engine...")
                 perms = generate_permutations(self.context.subdomains, self.context.domain)
-                in_scope = filter_in_scope_targets(perms, self.context.scope_data, log_fn=self.context.log)
+                in_scope = filter_in_scope_targets(
+                    perms, self.context.scope_data, log_fn=self.context.log
+                )
                 for p in in_scope:
                     if p not in self.context.subdomains:
                         self.context.subdomains.append(p)
@@ -388,9 +390,14 @@ class Pipeline:
                 from .mining import extract_parameters_from_urls
                 url_strs = [u["url"] for u in self.context.urls if "url" in u]
                 param_map = extract_parameters_from_urls(url_strs)
-                param_records = [{"url": u, "params": ps, "source": "mining"} for u, ps in param_map.items()]
+                param_records = [
+                    {"url": u, "params": ps, "source": "mining"}
+                    for u, ps in param_map.items()
+                ]
                 self.context.params.extend(param_records)
-                self.context.log(f"[+] Extracted {len(param_records)} parameter profiles from collected URLs")
+                self.context.log(
+                    f"[+] Extracted {len(param_records)} parameter profiles from collected URLs"
+                )
                 self.context.stage_status[stage] = "completed"
                 return
 
@@ -417,7 +424,9 @@ class Pipeline:
                 from .permutation import generate_permutations
                 self.context.log("[*] Falling back to native Python permutation engine...")
                 perms = generate_permutations(self.context.subdomains, self.context.domain)
-                in_scope = filter_in_scope_targets(perms, self.context.scope_data, log_fn=self.context.log)
+                in_scope = filter_in_scope_targets(
+                    perms, self.context.scope_data, log_fn=self.context.log
+                )
                 for p in in_scope:
                     if p not in self.context.subdomains:
                         self.context.subdomains.append(p)
@@ -434,9 +443,14 @@ class Pipeline:
                 from .mining import extract_parameters_from_urls
                 url_strs = [u["url"] for u in self.context.urls if "url" in u]
                 param_map = extract_parameters_from_urls(url_strs)
-                param_records = [{"url": u, "params": ps, "source": "mining"} for u, ps in param_map.items()]
+                param_records = [
+                    {"url": u, "params": ps, "source": "mining"}
+                    for u, ps in param_map.items()
+                ]
                 self.context.params.extend(param_records)
-                self.context.log(f"[+] Extracted {len(param_records)} parameter profiles from collected URLs")
+                self.context.log(
+                    f"[+] Extracted {len(param_records)} parameter profiles from collected URLs"
+                )
                 self.context.stage_status[stage] = "completed"
                 return
 

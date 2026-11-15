@@ -19,10 +19,28 @@ CLOUD_CNAME_PATTERNS = [
 ]
 
 CLOUD_URL_PATTERNS = [
-    ("AWS S3", re.compile(r"https?://([a-z0-9\.\-_]+)\.s3(?:[.\-][a-z0-9\-]+)?\.amazonaws\.com(?:/|\b)", re.I)),
-    ("AWS S3", re.compile(r"https?://s3(?:[.\-][a-z0-9\-]+)?\.amazonaws\.com/([a-z0-9\.\-_]+)(?:/|\b)", re.I)),
-    ("Google Cloud Storage", re.compile(r"https?://storage\.googleapis\.com/([a-z0-9\.\-_]+)(?:/|\b)", re.I)),
-    ("Azure Blob", re.compile(r"https?://([a-z0-9\-]+)\.blob\.core\.windows\.net/([a-z0-9\-]+)?", re.I)),
+    (
+        "AWS S3",
+        re.compile(
+            r"https?://([a-z0-9\.\-_]+)\.s3(?:[.\-][a-z0-9\-]+)?\.amazonaws\.com(?:/|\b)",
+            re.I,
+        ),
+    ),
+    (
+        "AWS S3",
+        re.compile(
+            r"https?://s3(?:[.\-][a-z0-9\-]+)?\.amazonaws\.com/([a-z0-9\.\-_]+)(?:/|\b)",
+            re.I,
+        ),
+    ),
+    (
+        "Google Cloud Storage",
+        re.compile(r"https?://storage\.googleapis\.com/([a-z0-9\.\-_]+)(?:/|\b)", re.I),
+    ),
+    (
+        "Azure Blob",
+        re.compile(r"https?://([a-z0-9\-]+)\.blob\.core\.windows\.net/([a-z0-9\-]+)?", re.I),
+    ),
 ]
 
 COMMON_BUCKET_SUFFIXES = [
