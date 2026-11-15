@@ -16,8 +16,8 @@ Solo bug bounty hunters who already use subfinder and httpx and want to know whe
 
 ## What it does
 
-- Runs your toolchain in stages: subdomains, dns, http, urls, ports, vulns.
-- Performs built-in zero-dependency security audits: DNSSEC/AXFR validation, JWT token analysis, Web Cache Deception detection, sensitive file audits, cloud bucket discovery, and CVE correlation.
+- Runs your toolchain in modular stages: `subdomains`, `dns`, `http`, `permute`, `urls`, `params`, `cloud`, `bypass`, `ports`, `vulns`.
+- Performs built-in zero-dependency security audits: DNSSEC/AXFR validation, JWT token analysis, Web Cache Deception detection, 403/401 access bypass heuristics, cloud bucket discovery (AWS S3, GCS, Azure), sensitive file audits, uro-style URL decluttering, and CVE correlation.
 - Drops anything outside your scope file before any tool runs, and refuses to scan an out-of-scope target at all.
 - Stores each run so `reconflow diff` shows only what's new, and exits with code 1 when something changed, so it works in cron.
 - Sends a short digest to Discord or Slack with `--notify`.
@@ -56,17 +56,25 @@ reconflow does not reinvent reconnaissance tools; it orchestrates them safely as
 |                         Orchestration Pipeline                          |
 +-------------------------------------------------------------------------+
        |
-       +--> [1. subdomains] : subfinder (with strict scope filtering)
+       +--> [1. subdomains] : subfinder, assetfinder (strict scope filtering)
        |
        +--> [2. dns]        : dnsx / wildcard DNS detection
        |
-       +--> [3. http]       : httpx (live status, tech, titles)
+       +--> [3. http]       : httpx, wafw00f (live status, tech, titles, WAF)
        |
-       +--> [4. urls]       : katana / gau / waybackurls
+       +--> [4. permute]    : alterx or native Python permutation engine
        |
-       +--> [5. ports]      : naabu (in-scope host port scanning)
+       +--> [5. urls]       : katana / gau / waybackurls + uro decluttering
        |
-       +--> [6. vulns]      : nuclei (safe by default / --intrusive)
+       +--> [6. params]     : arjun or native parameter miner
+       |
+       +--> [7. cloud]      : S3, GCS, Azure Blob storage discovery
+       |
+       +--> [8. bypass]     : 403/401 forbidden access bypass heuristics
+       |
+       +--> [9. ports]      : naabu (in-scope host port scanning)
+       |
+       +--> [10. vulns]     : nuclei (safe by default / --intrusive)
        |
        v
 +-------------------------------------------------------------------------+
@@ -74,7 +82,7 @@ reconflow does not reinvent reconnaissance tools; it orchestrates them safely as
 +-------------------------------------------------------------------------+
        |
        +--> Analysis  : Takeover detection, JS endpoint & masked secret mining
-       +--> Audits    : DNSSEC, AXFR, JWT, Web Cache, Cloud Buckets, CVE correlation
+       +--> Audits    : DNSSEC, AXFR, JWT, Web Cache, Cloud Buckets, 403 Bypass, CVEs
        +--> Diffing   : What is NEW (ports, endpoints, findings, hosts)
        +--> Reporting : Markdown, CSV, JSON, and SARIF v2.1.0
        +--> Webhook   : Concise alert digest for Discord / Slack
@@ -84,10 +92,14 @@ reconflow does not reinvent reconnaissance tools; it orchestrates them safely as
 
 ## Features
 
-- **Toolchain Diagnostics (`doctor`)**: Inspects installed external binaries, versions, paths, and provides installation hints for missing ones.
-- **Modular Pipeline**: Six canonical stages (`subdomains -> dns -> http -> urls -> ports -> vulns`). Filter stages via `--stages` or `--skip`.
-- **Advanced Defensive Audits (`--audits`, `--full-audit`)**: 15 built-in zero-dependency security audits including cloud storage bucket discovery (AWS S3, GCP, Azure), DNSSEC/CAA verification, AXFR zone transfer tests, exposed sensitive files (`.git`, `.env`), WAF fingerprinting, defensive HTTP security headers grading, and favicon hashing.
-- **Web & API Intelligence (`--jwt`, `--params`, `--cache-audit`)**: Dissects JWT tokens, checks `alg: none` and weak HMAC secrets, categorizes URL parameters for SSRF/IDOR/SQLi, and tests for Web Cache Deception.
+- **Toolchain Diagnostics (`doctor`)**: Audits 12 registered external tools (`subfinder`, `assetfinder`, `alterx`, `dnsx`, `httpx`, `wafw00f`, `katana`, `gau`, `waybackurls`, `arjun`, `naabu`, `nuclei`), inspecting installed versions, paths, and installation instructions.
+- **Modular Pipeline**: Ten canonical stages (`subdomains -> dns -> http -> permute -> urls -> params -> cloud -> bypass -> ports -> vulns`). Filter stages via `--stages` or `--skip`.
+- **Intelligent URL Decluttering (`uro`-inspired)**: Automatic noise reduction on harvested URLs; collapses duplicate query patterns, drops binary/font/media assets, normalizes paths, and safeguards critical bug bounty parameters (`id`, `redirect`, `token`, `admin`, `file`, `query`).
+- **403/401 Access Bypass Heuristics (`--bypass-403`)**: Probes forbidden endpoints using non-destructive header tampering (`X-Forwarded-For`, `X-Custom-IP-Authorization`, `X-Original-URL`, `X-Rewrite-URL`) and path mutations (`/%2e/`, `/path/.`).
+- **Cloud Storage Reconnaissance (`--cloud`)**: Discovers and checks access permissions for AWS S3, Google Cloud Storage, and Azure Blob storage assets identified via CNAMEs, scraped pages/JS, and naming permutations.
+- **Subdomain Permutation Engine (`--permute`)**: Generates intelligent multi-label subdomain mutations using `alterx` with a native Python permutation engine fallback.
+- **Advanced Defensive Audits (`--audits`, `--full-audit`)**: 15 built-in zero-dependency security audits including cloud storage bucket discovery, DNSSEC/CAA verification, AXFR zone transfer tests, exposed sensitive files (`.git`, `.env`), WAF fingerprinting (`wafw00f` plugin + native checks), defensive HTTP security headers grading, and favicon hashing.
+- **Web & API Intelligence (`--jwt`, `--params`, `--cache-audit`)**: Dissects JWT tokens, checks `alg: none` and weak HMAC secrets, categorizes URL parameters for SSRF/IDOR/SQLi (using `arjun` or native miner), and tests for Web Cache Deception.
 - **Vulnerability & OSINT Engines (`--cve-correlate`, `--github-leaks`)**: Correlates detected software versions with the NVD CVE API v2.0 and queries public GitHub code for leaked credentials or secrets referencing the domain.
 - **Hard Scope Enforcement**: Universal scope gate drops out-of-scope hosts and IPs before executing any tool. Fail-closed scope design.
 - **Polite & Safe Scanning**: Rate limiting (`--rate`, default: 50 req/s, use 0 for unlimited), thread limits (`--threads`), and safe vulnerability scanning defaults. Nuclei runs safe checks by default; aggressive templates require `--intrusive` or `--all-vulns`.
@@ -102,14 +114,18 @@ reconflow does not reinvent reconnaissance tools; it orchestrates them safely as
 ## Toolchain & Requirements
 
 - Python 3.10+
-- Supported external tools (each optional; missing tools skip their stage gracefully):
+- Supported external tools (each optional; missing tools skip gracefully or use native Python fallbacks):
   - [`subfinder`](https://github.com/projectdiscovery/subfinder): Subdomain enumeration
-  - [`httpx`](https://github.com/projectdiscovery/httpx): Live HTTP probing & technology detection
+  - [`assetfinder`](https://github.com/tomnomnom/assetfinder): Supplementary subdomain discovery
   - [`dnsx`](https://github.com/projectdiscovery/dnsx): Fast multi-purpose DNS toolkit
-  - [`naabu`](https://github.com/projectdiscovery/naabu): Fast port scanner
+  - [`httpx`](https://github.com/projectdiscovery/httpx): Live HTTP probing & technology detection
+  - [`wafw00f`](https://github.com/EnableSecurity/wafw00f): Web Application Firewall (WAF) fingerprinting
+  - [`alterx`](https://github.com/projectdiscovery/alterx): Fast subdomain permutation generator
   - [`katana`](https://github.com/projectdiscovery/katana): Next-generation web crawler
   - [`gau`](https://github.com/lc/gau): Fetch known URLs from AlienVault, Wayback, Common Crawl
   - [`waybackurls`](https://github.com/tomnomnom/waybackurls): Fetch URLs from the Wayback Machine
+  - [`arjun`](https://github.com/s0md3v/Arjun): HTTP parameter discovery suite
+  - [`naabu`](https://github.com/projectdiscovery/naabu): Fast port scanner
   - [`nuclei`](https://github.com/projectdiscovery/nuclei): Fast vulnerability scanner
   - [`gowitness`](https://github.com/sensepost/gowitness): Screenshot generator (v3+ required)
 
@@ -119,17 +135,23 @@ Run the doctor command to verify your toolchain:
 reconflow doctor
 ```
 
-Install ProjectDiscovery tools via Go:
+Install external tools via Go & pip:
 
 ```bash
+# Go tools
 go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
-go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
+go install -v github.com/tomnomnom/assetfinder@latest
 go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
+go install -v github.com/projectdiscovery/alterx/cmd/alterx@latest
 go install -v github.com/projectdiscovery/naabu/v2/cmd/naabu@latest
 go install -v github.com/projectdiscovery/katana/cmd/katana@latest
 go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 go install -v github.com/lc/gau/v2/cmd/gau@latest
 go install -v github.com/tomnomnom/waybackurls@latest
+
+# Python tools
+pip install wafw00f arjun
 ```
 
 ---
@@ -226,7 +248,7 @@ reconflow scan example.com --stages vulns --intrusive
 | `domain` | Target domain (required, must be in scope) |
 | `-o`, `--output` | Output folder (default: `output`) |
 | `--scope` | Path to scope file (drops out-of-scope targets before tool execution) |
-| `--stages` | Comma-separated list of stages to run (`subdomains`, `dns`, `http`, `urls`, `ports`, `vulns`) |
+| `--stages` | Comma-separated list of stages to run (`subdomains`, `dns`, `http`, `permute`, `urls`, `params`, `cloud`, `bypass`, `ports`, `vulns`) |
 | `--skip` | Comma-separated list of stages to skip |
 | `--rate` | Rate limit in requests per second for supported tools (default: 50, use 0 for unlimited) |
 | `--threads` | Concurrency / thread count for external tools |
@@ -240,6 +262,8 @@ reconflow scan example.com --stages vulns --intrusive
 | `--keep-wildcard` | Warn about wildcard DNS but don't filter wildcard results |
 | `--json` | Write structured results to `report.json` |
 | `--csv` | Write live host data to `report.csv` |
+| `--cloud` | Discover and verify cloud storage buckets (AWS S3, GCS, Azure) associated with target |
+| `--bypass-403` | Test 401/403 endpoints for non-destructive header and path access bypasses |
 | `--axfr` | Audit authoritative nameservers for unrestricted DNS Zone Transfers (AXFR) |
 | `--dns-sec` | Audit DNSSEC, RFC 6844 CAA records, and check for dangling cloud nameservers |
 | `--permute` | Generate scaled subdomain permutations with wildcard DNS filtering and HTTP verification |
@@ -258,6 +282,7 @@ reconflow scan example.com --stages vulns --intrusive
 reconflow includes built-in standard-library security audits that run without external binaries:
 
 - **DNS Infrastructure & AXFR (`--axfr`, `--dns-sec`)**: Tests nameservers for open zone transfers over TCP port 53, validates DNSSEC chain of trust (DS/DNSKEY records), inspects CAA issuance policies, and identifies dangling cloud nameservers (AWS Route53, Azure DNS, NS1) susceptible to zone hijacking.
+- **Access Control & Cloud Storage (`--bypass-403`, `--cloud`)**: Tests restricted 401/403 endpoints for non-destructive header tampering and path traversal bypasses, and verifies permissions on discovered AWS S3, Google Cloud Storage, and Azure Blob storage buckets.
 - **Web & API Intelligence (`--jwt`, `--params`, `--cache-audit`)**: Dissects JWT tokens, attempts dictionary cracking of weak HMAC secrets, tests `alg: none` signature evasion, maps query parameters to vulnerability categories, and audits CDN caching rules for Web Cache Deception.
 - **Vulnerability Correlation & OSINT (`--cve-correlate`, `--github-leaks`, `--audits`)**: Queries the NVD CVE API v2.0 for detected framework versions, searches public GitHub repositories for leaked credentials or `.env` files referencing the domain, extracts public cloud storage buckets (AWS S3, GCP Storage, Azure Blob), checks for exposed `.git` or sensitive dev files, and grades defensive HTTP response headers (A+ to F).
 - **Automated Findings Persistence**: High-confidence vulnerabilities discovered during audits automatically populate `vulns.json`, SQLite `reconflow.db`, and scan reports, surfacing in `reconflow diff` comparisons across scan runs.
@@ -443,17 +468,17 @@ Progress and diagnostics go to stderr, while stdout outputs discovered live HTTP
 
 ## Limitations
 
-- **External Toolchain Dependencies**: reconflow is a pipeline orchestrator rather than a standalone network scanner. It delegates scanning to external Go binaries (`subfinder`, `httpx`, `dnsx`, `naabu`, `nuclei`, etc.). Missing tools result in skipped stages rather than native fallbacks.
+- **External Toolchain Dependencies**: reconflow is a pipeline orchestrator rather than a standalone network scanner. It delegates scanning to external binaries (`subfinder`, `httpx`, `dnsx`, `naabu`, `nuclei`, etc.) while providing native standard-library fallbacks for stages like subdomain permutations, parameter mining, and defensive security audits when external tools are missing.
 - **Single-Node Execution**: Scanning and diffing run locally on a single machine; there is no distributed worker queue or multi-agent cluster scheduling.
 - **SQLite Concurrency**: Scan states and snapshots are tracked in a local SQLite file (`output/<domain>/reconflow.db`). Running concurrent scans against the same target domain simultaneously may cause database lock contention.
-- **Passive Enumeration Scope**: Subdomain discovery relies primarily on passive certificate and OSINT sources via `subfinder`; it does not perform active dictionary brute-forcing or DNS permutation scans by default.
+- **Passive Enumeration Scope**: Subdomain discovery relies primarily on passive certificate and OSINT sources via `subfinder`; active permutation discovery requires `--permute`.
 - **WAF and Rate Throttling**: While `--rate` and `--threads` provide request pacing, scanning large targets without custom headers or low request rates can trigger upstream CDN rate limits (e.g. Cloudflare, Akamai).
 
 ---
 
 ## Contributing
 
-The repository contains **176 automated tests** covering scope boundaries, differential comparison, and pipeline execution. Run tests and linting with:
+The repository contains **232 automated tests** covering scope boundaries, differential comparison, and pipeline execution. Run tests and linting with:
 
 ```bash
 python -m unittest discover tests -v
