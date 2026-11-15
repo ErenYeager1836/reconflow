@@ -8,6 +8,9 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from reconflow.plugins import (
+    AlterxPlugin,
+    ArjunPlugin,
+    AssetfinderPlugin,
     DnsxPlugin,
     GauPlugin,
     HttpxPlugin,
@@ -15,6 +18,7 @@ from reconflow.plugins import (
     NaabuPlugin,
     NucleiPlugin,
     SubfinderPlugin,
+    Wafw00fPlugin,
     WaybackurlsPlugin,
     get_all_plugins,
     get_plugin,
@@ -59,14 +63,21 @@ class TestToolPluginBase(unittest.TestCase):
 
     def test_get_plugins_registry(self):
         all_plugins = get_all_plugins()
-        self.assertEqual(len(all_plugins), 8)
+        self.assertEqual(len(all_plugins), 12)
         self.assertIsNotNone(get_plugin("subfinder"))
+        self.assertIsNotNone(get_plugin("assetfinder"))
+        self.assertIsNotNone(get_plugin("alterx"))
+        self.assertIsNotNone(get_plugin("arjun"))
+        self.assertIsNotNone(get_plugin("wafw00f"))
         self.assertIsNotNone(get_plugin("nuclei"))
         self.assertIsNone(get_plugin("unknown_tool"))
 
         url_plugins = get_plugins_for_stage("urls")
         url_names = {p.name for p in url_plugins}
         self.assertEqual(url_names, {"katana", "gau", "waybackurls"})
+
+        permute_plugins = get_plugins_for_stage("permute")
+        self.assertEqual({p.name for p in permute_plugins}, {"alterx"})
 
 
 class TestPluginImplementations(unittest.TestCase):
@@ -229,6 +240,60 @@ class TestPluginImplementations(unittest.TestCase):
         self.assertEqual(records[0]["name"], "Git Config Disclosure")
         self.assertEqual(records[0]["severity"], "medium")
         self.assertEqual(records[0]["matched_at"], "https://api.example.com/.git/config")
+
+    def test_assetfinder_plugin(self):
+        p = AssetfinderPlugin()
+        cmd = p.build_command("example.com")
+        self.assertIn("assetfinder", cmd[0])
+        self.assertIn("--subs-only", cmd)
+        self.assertIn("example.com", cmd)
+
+        stdout = "api.example.com\nadmin.example.com\n*.wildcard.com\n"
+        records = p.parse_output(stdout)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["host"], "api.example.com")
+        self.assertEqual(records[0]["source"], "assetfinder")
+
+    def test_alterx_plugin(self):
+        p = AlterxPlugin()
+        cmd = p.build_command("subs.txt", limit=100)
+        self.assertIn("alterx", cmd[0])
+        self.assertIn("-list", cmd)
+        self.assertIn("-limit", cmd)
+        self.assertIn("100", cmd)
+
+        stdout = "dev-api.example.com\nstage-api.example.com\n"
+        records = p.parse_output(stdout)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["host"], "dev-api.example.com")
+        self.assertEqual(records[0]["source"], "alterx")
+
+    def test_arjun_plugin(self):
+        p = ArjunPlugin()
+        cmd = p.build_command("https://example.com/api", threads=5, rate=20)
+        self.assertIn("arjun", cmd[0])
+        self.assertIn("-u", cmd)
+        self.assertIn("-t", cmd)
+        self.assertIn("--rate-limit", cmd)
+
+        stdout = json.dumps({"https://example.com/api": ["id", "debug", "admin"]}) + "\n"
+        records = p.parse_output(stdout)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["url"], "https://example.com/api")
+        self.assertEqual(records[0]["params"], ["id", "debug", "admin"])
+
+    def test_wafw00f_plugin(self):
+        p = Wafw00fPlugin()
+        cmd = p.build_command("https://example.com")
+        self.assertIn("wafw00f", cmd[0])
+        self.assertIn("-f", cmd)
+        self.assertIn("json", cmd)
+
+        stdout = json.dumps([{"url": "https://example.com", "detected": True, "firewall": "Cloudflare"}]) + "\n"
+        records = p.parse_output(stdout)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["waf"], "Cloudflare")
+        self.assertTrue(records[0]["detected"])
 
 
 class TestHttpxCollisionResolution(unittest.TestCase):

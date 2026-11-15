@@ -151,10 +151,25 @@ def filter_wildcard(subs, wildcard_ips, resolve_fn=None, scope_data=None):
 
 
 def find_subdomains(domain, out_file):
-    """Discover subdomains using subfinder and write to out_file."""
+    """Discover subdomains using subfinder (and assetfinder if available) and write to out_file."""
     print(f"[*] Finding subdomains for {domain}...")
     result = run_cmd(["subfinder", "-d", domain, "-silent"])
     subs = set(result.stdout.split())
+
+    # Also query assetfinder if installed
+    try:
+        from .plugins import get_plugin
+        af = get_plugin("assetfinder")
+        if af and af.is_installed():
+            code, stdout, _ = af.run_command_safe(af.build_command(domain))
+            if code == 0:
+                for line in stdout.splitlines():
+                    h = line.strip().lower()
+                    if h and "." in h and not h.startswith("*"):
+                        subs.add(h)
+    except Exception:
+        pass
+
     subs.add(domain.strip().lower())
     subs_sorted = sorted(subs)
     out_file.write_text("\n".join(subs_sorted) + "\n", encoding="utf-8")
@@ -585,6 +600,19 @@ def _run_scan(args):
     else:
         active_stages = ["subdomains", "dns", "http"]
 
+    cloud_flag = getattr(args, "cloud", False) is True
+    bypass_403_flag = getattr(args, "bypass_403", False) is True
+
+    if bypass_403_flag and "bypass" not in active_stages:
+        if "http" in active_stages:
+            idx = active_stages.index("http")
+            active_stages.insert(idx + 1, "bypass")
+        else:
+            active_stages.append("bypass")
+
+    if cloud_flag and "cloud" not in active_stages:
+        active_stages.append("cloud")
+
     out_dir = Path(output_dir) / domain
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -808,6 +836,30 @@ def _run_scan(args):
                         hosts_data=hosts_data,
                     )
 
+        if "bypass" in active_stages and "bypass" not in completed_stages:
+            print("[*] Probing 401/403 endpoints for non-destructive access control bypasses...")
+            from .bypass import check_forbidden_hosts
+            bypass_findings = check_forbidden_hosts(hosts_data or [])
+            if bypass_findings:
+                print(f"[+] Discovered {len(bypass_findings)} potential 403/401 bypasses!")
+                for b in bypass_findings:
+                    print(f"    [!] {b['technique']} -> {b['url']} (Bypass Status: {b['bypass_status']})")
+                    vuln_records.append({
+                        "template_id": "forbidden-bypass",
+                        "name": f"403 Forbidden Access Bypass ({b['type']})",
+                        "severity": "high",
+                        "host": domain,
+                        "matched_at": b["url"],
+                        "matcher_name": b["technique"],
+                        "description": f"Endpoint returned {b['original_status']}, but bypassed to {b['bypass_status']} via {b['technique']}",
+                    })
+            completed_stages.append("bypass")
+            try:
+                from . import db
+                db.record_stage_completed(db_path, run_id, "bypass")
+            except Exception:
+                pass
+
         if "urls" in completed_stages:
             print("[*] Stage 'urls' already completed in resumed run. Loading cached.")
             urls_file = out_dir / "urls.txt"
@@ -841,11 +893,13 @@ def _run_scan(args):
                 except Exception as e:
                     print(f"[!] {url_tool.name} failed: {e}")
             if all_urls:
+                from .mining import declutter_urls
+                all_urls = declutter_urls(all_urls)
                 deduped = sorted(set(all_urls))
                 (out_dir / "urls.txt").write_text(
                     "\n".join(deduped) + "\n", encoding="utf-8"
                 )
-                print(f"[+] Collected {len(deduped)} URLs")
+                print(f"[+] Collected and decluttered {len(deduped)} URLs")
                 try:
                     from . import db
 
@@ -860,6 +914,36 @@ def _run_scan(args):
                 pass
             if "urls" not in completed_stages:
                 completed_stages.append("urls")
+
+        if "cloud" in active_stages and "cloud" not in completed_stages:
+            print("[*] Auditing associated cloud storage buckets (S3, GCS, Azure)...")
+            from .cloud import scan_cloud_assets
+            cnames = []
+            if hosts_data:
+                for h in hosts_data:
+                    cnames.extend(h.get("cname") or [])
+            cloud_records = scan_cloud_assets(domain, cnames=cnames, urls=all_urls)
+            if cloud_records:
+                print(f"[+] Identified {len(cloud_records)} cloud storage buckets")
+                for c in cloud_records:
+                    status_lbl = "PUBLIC [HIGH]" if c["status"] == 200 else f"STATUS {c['status']}"
+                    print(f"    - {c['provider']} ({c['name']}): {status_lbl}")
+                    if c["status"] == 200:
+                        vuln_records.append({
+                            "template_id": "public-cloud-bucket",
+                            "name": f"Public {c['provider']} Bucket",
+                            "severity": "high",
+                            "host": domain,
+                            "matched_at": c["url"],
+                            "matcher_name": c["access"],
+                            "description": f"Publicly accessible {c['provider']} bucket discovered: {c['url']}",
+                        })
+            completed_stages.append("cloud")
+            try:
+                from . import db
+                db.record_stage_completed(db_path, run_id, "cloud")
+            except Exception:
+                pass
 
         if "ports" in completed_stages:
             print("[*] Stage 'ports' already completed in resumed run. Loading cached.")
