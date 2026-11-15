@@ -59,6 +59,10 @@ class TestPipelineResolution(unittest.TestCase):
             resolve_stages(stages_arg="subdomains,invalid_xyz")
         self.assertIn("Unknown stage", str(cm.exception))
 
+    def test_extended_stages_resolution(self):
+        stages = resolve_stages(stages_arg="alterx,params,s3,403")
+        self.assertEqual(stages, ["permute", "bypass", "params", "cloud"])
+
 
 class TestPipelineOrchestration(unittest.TestCase):
     """Test pipeline run and missing tool handling."""
@@ -94,6 +98,27 @@ class TestPipelineOrchestration(unittest.TestCase):
                 self.assertEqual(ctx.stage_status["subdomains"], "completed")
                 self.assertIn("sub.example.com", ctx.subdomains)
                 self.assertTrue((out_dir / "subdomains.txt").exists())
+
+    def test_pipeline_run_extended_stages_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_dir = Path(tmpdir)
+            pipeline = Pipeline(
+                domain="example.com",
+                output_dir=out_dir,
+                stages=["permute", "cloud", "bypass"],
+                silent=True,
+            )
+            pipeline.context.subdomains = ["api.example.com"]
+            pipeline.context.live_hosts = [{"url": "https://api.example.com/admin", "status_code": 403}]
+            with patch("reconflow.cloud.check_bucket_access", return_value=(200, "public_listing")), \
+                 patch("reconflow.bypass.probe_url", return_value=(200, 100, "OK")):
+                ctx = pipeline.run()
+                self.assertEqual(ctx.stage_status["permute"], "completed")
+                self.assertEqual(ctx.stage_status["cloud"], "completed")
+                self.assertEqual(ctx.stage_status["bypass"], "completed")
+                self.assertGreater(len(ctx.subdomains), 1)
+                self.assertGreater(len(ctx.cloud_assets), 0)
+                self.assertGreater(len(ctx.bypasses), 0)
 
 
 if __name__ == "__main__":

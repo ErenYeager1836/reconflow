@@ -788,14 +788,181 @@ class NucleiPlugin(ProjectDiscoveryPlugin):
         return records
 
 
+class AssetfinderPlugin(ToolPlugin):
+    """Fast passive subdomain enumeration plugin using assetfinder."""
+
+    name = "assetfinder"
+    stage = "subdomains"
+    binary = "assetfinder"
+    install_hint = "go install github.com/tomnomnom/assetfinder@latest"
+    default_timeout = 300
+
+    def get_version(self) -> str:
+        if not self.is_installed():
+            return "not installed"
+        return "installed"
+
+    def build_command(self, target: Any, **kwargs) -> List[str]:
+        bin_path = self.get_binary_path() or self.binary
+        return [bin_path, "--subs-only", str(target)]
+
+    def parse_output(self, stdout: str, stderr: str = "", **kwargs) -> List[Dict[str, Any]]:
+        records = []
+        for line in stdout.splitlines():
+            host = line.strip().lower()
+            if host and "." in host and not host.startswith("*"):
+                records.append({"host": host, "source": "assetfinder"})
+        return records
+
+
+class AlterxPlugin(ProjectDiscoveryPlugin):
+    """Subdomain permutation and alteration plugin using ProjectDiscovery's alterx."""
+
+    name = "alterx"
+    stage = "permute"
+    binary = "alterx"
+    install_hint = "go install -v github.com/projectdiscovery/alterx/cmd/alterx@latest"
+    default_timeout = 300
+
+    def build_command(self, target: Any, **kwargs) -> List[str]:
+        bin_path = self.get_binary_path() or self.binary
+        cmd = [bin_path, "-silent"]
+        limit = kwargs.get("limit") or kwargs.get("max_permutations")
+        if limit:
+            cmd.extend(["-limit", str(limit)])
+        if isinstance(target, str) and target.endswith(".txt"):
+            cmd.extend(["-list", target])
+        elif isinstance(target, str):
+            cmd.extend(["-enrich", "-pattern", "{{word}}-{{sub}}.{{root}}", target])
+        return cmd
+
+    def parse_output(self, stdout: str, stderr: str = "", **kwargs) -> List[Dict[str, Any]]:
+        records = []
+        for line in stdout.splitlines():
+            host = line.strip().lower()
+            if host and "." in host and not host.startswith("*"):
+                records.append({"host": host, "source": "alterx"})
+        return records
+
+
+class ArjunPlugin(ToolPlugin):
+    """HTTP parameter discovery suite using arjun."""
+
+    name = "arjun"
+    stage = "params"
+    binary = "arjun"
+    install_hint = "pip install arjun"
+    default_timeout = 300
+
+    def get_version(self) -> str:
+        if not self.is_installed():
+            return "not installed"
+        try:
+            bin_path = self.get_binary_path() or self.binary
+            res = subprocess.run([bin_path, "-v"], capture_output=True, text=True, timeout=3)
+            out = res.stdout + res.stderr
+            match = re.search(r"(\d+\.\d+(?:\.\d+)?)", out)
+            return f"v{match.group(1)}" if match else "installed"
+        except Exception:
+            return "installed"
+
+    def build_command(self, target: Any, **kwargs) -> List[str]:
+        bin_path = self.get_binary_path() or self.binary
+        cmd = [bin_path]
+        threads = kwargs.get("threads")
+        if threads:
+            cmd.extend(["-t", str(threads)])
+        rate = kwargs.get("rate")
+        if rate:
+            cmd.extend(["--rate-limit", str(rate)])
+        if isinstance(target, str) and target.endswith(".txt"):
+            cmd.extend(["-i", target])
+        elif isinstance(target, str):
+            cmd.extend(["-u", target])
+        return cmd
+
+    def parse_output(self, stdout: str, stderr: str = "", **kwargs) -> List[Dict[str, Any]]:
+        records = []
+        for line in stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    data = json.loads(line)
+                    for url, params in data.items():
+                        records.append({
+                            "url": url,
+                            "params": params if isinstance(params, list) else [params],
+                            "source": "arjun",
+                        })
+                except Exception:
+                    pass
+            elif "parameters found:" in line.lower() or "parameter:" in line.lower():
+                records.append({
+                    "raw": line,
+                    "source": "arjun",
+                })
+        return records
+
+
+class Wafw00fPlugin(ToolPlugin):
+    """WAF identification plugin using wafw00f."""
+
+    name = "wafw00f"
+    stage = "http"
+    binary = "wafw00f"
+    install_hint = "pip install wafw00f"
+    default_timeout = 180
+
+    def get_version(self) -> str:
+        if not self.is_installed():
+            return "not installed"
+        try:
+            bin_path = self.get_binary_path() or self.binary
+            res = subprocess.run([bin_path, "--version"], capture_output=True, text=True, timeout=3)
+            out = res.stdout + res.stderr
+            match = re.search(r"(\d+\.\d+(?:\.\d+)?)", out)
+            return f"v{match.group(1)}" if match else "installed"
+        except Exception:
+            return "installed"
+
+    def build_command(self, target: Any, **kwargs) -> List[str]:
+        bin_path = self.get_binary_path() or self.binary
+        return [bin_path, str(target), "-f", "json", "-o", "-"]
+
+    def parse_output(self, stdout: str, stderr: str = "", **kwargs) -> List[Dict[str, Any]]:
+        records = []
+        for line in stdout.splitlines():
+            line = line.strip()
+            if line.startswith("[") or line.startswith("{"):
+                try:
+                    data = json.loads(line)
+                    items = data if isinstance(data, list) else [data]
+                    for item in items:
+                        records.append({
+                            "url": item.get("url") or "",
+                            "waf": item.get("firewall") or item.get("waf") or "None",
+                            "detected": bool(item.get("detected", False)),
+                            "source": "wafw00f",
+                        })
+                except Exception:
+                    pass
+        return records
+
+
 # Registry of supported plugins
 ALL_PLUGINS: List[ToolPlugin] = [
     SubfinderPlugin(),
+    AssetfinderPlugin(),
+    AlterxPlugin(),
     DnsxPlugin(),
     HttpxPlugin(),
+    Wafw00fPlugin(),
     KatanaPlugin(),
     GauPlugin(),
     WaybackurlsPlugin(),
+    ArjunPlugin(),
     NaabuPlugin(),
     NucleiPlugin(),
 ]

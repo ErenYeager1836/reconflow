@@ -19,6 +19,19 @@ CANONICAL_STAGES = [
     "vulns",
 ]
 
+ALL_ORDERED_STAGES = [
+    "subdomains",
+    "permute",
+    "dns",
+    "http",
+    "bypass",
+    "urls",
+    "params",
+    "cloud",
+    "ports",
+    "vulns",
+]
+
 STAGE_ALIASES = {
     # All stages
     "all": "all",
@@ -27,6 +40,12 @@ STAGE_ALIASES = {
     "subdomain": "subdomains",
     "subdomain_enum": "subdomains",
     "subfinder": "subdomains",
+    "assetfinder": "subdomains",
+    # Permutations
+    "permute": "permute",
+    "permutation": "permute",
+    "permutations": "permute",
+    "alterx": "permute",
     # DNS Resolve
     "dns": "dns",
     "dns_resolve": "dns",
@@ -35,6 +54,11 @@ STAGE_ALIASES = {
     "http": "http",
     "http_probe": "http",
     "httpx": "http",
+    "wafw00f": "http",
+    # 403 Bypass
+    "bypass": "bypass",
+    "bypass_403": "bypass",
+    "403": "bypass",
     # URL Collection
     "urls": "urls",
     "url": "urls",
@@ -42,6 +66,15 @@ STAGE_ALIASES = {
     "katana": "urls",
     "gau": "urls",
     "waybackurls": "urls",
+    # Parameter Discovery
+    "params": "params",
+    "param": "params",
+    "parameters": "params",
+    "arjun": "params",
+    # Cloud Discovery
+    "cloud": "cloud",
+    "s3": "cloud",
+    "buckets": "cloud",
     # Port Scan
     "ports": "ports",
     "port": "ports",
@@ -60,8 +93,9 @@ def normalize_stage_name(name: str) -> str:
     clean = name.strip().lower()
     if clean in STAGE_ALIASES:
         return STAGE_ALIASES[clean]
+    valid_names = ", ".join(ALL_ORDERED_STAGES)
     raise ValueError(
-        f"Unknown stage: '{name}'. Valid stages are: {', '.join(CANONICAL_STAGES)}"
+        f"Unknown stage: '{name}'. Valid stages are: {valid_names}"
     )
 
 
@@ -71,8 +105,7 @@ def resolve_stages(
 ) -> List[str]:
     """Resolve and order the active pipeline stages based on --stages and --skip.
 
-    Preserves canonical pipeline order:
-      subdomains -> dns -> http -> urls -> ports -> vulns
+    Preserves canonical pipeline order.
     """
     if stages_arg:
         requested: Set[str] = set()
@@ -82,10 +115,10 @@ def resolve_stages(
                 continue
             norm = normalize_stage_name(item)
             if norm == "all":
-                requested.update(CANONICAL_STAGES)
+                requested.update(ALL_ORDERED_STAGES)
             else:
                 requested.add(norm)
-        active = [s for s in CANONICAL_STAGES if s in requested]
+        active = [s for s in ALL_ORDERED_STAGES if s in requested]
     else:
         active = list(CANONICAL_STAGES)
 
@@ -96,7 +129,7 @@ def resolve_stages(
             if item:
                 norm = normalize_stage_name(item)
                 if norm == "all":
-                    skipped.update(CANONICAL_STAGES)
+                    skipped.update(ALL_ORDERED_STAGES)
                 else:
                     skipped.add(norm)
         active = [s for s in active if s not in skipped]
@@ -172,6 +205,9 @@ class PipelineContext:
     urls: List[Dict[str, Any]] = field(default_factory=list)
     ports: List[Dict[str, Any]] = field(default_factory=list)
     vulns: List[Dict[str, Any]] = field(default_factory=list)
+    params: List[Dict[str, Any]] = field(default_factory=list)
+    cloud_assets: List[Dict[str, Any]] = field(default_factory=list)
+    bypasses: List[Dict[str, Any]] = field(default_factory=list)
     stage_status: Dict[str, str] = field(default_factory=dict)
 
     def log(self, message: str) -> None:
@@ -267,14 +303,14 @@ class Pipeline:
                 else:
                     status = f"[MISSING: {p.get_missing_reason()}]"
 
-                if stage == "subdomains":
+                if stage in ("subdomains", "cloud"):
                     target = domain
-                elif stage in ("dns", "ports"):
+                elif stage in ("permute", "dns", "ports"):
                     target = str(out_dir / "subdomains.txt")
-                elif stage in ("http", "vulns"):
+                elif stage in ("http", "bypass", "vulns"):
                     target = str(out_dir / "live.txt")
-                elif stage == "urls":
-                    target = str(out_dir / "live.txt") if p.name == "katana" else domain
+                elif stage in ("urls", "params"):
+                    target = str(out_dir / "live.txt") if p.name in ("katana", "arjun") else domain
                 else:
                     target = domain
 
@@ -293,9 +329,71 @@ class Pipeline:
         print("[+] Dry run complete. No commands or network scans were executed.")
 
     def run_stage(self, stage: str) -> None:
-        """Run all configured plugins for a specific stage."""
+        """Run all configured plugins for a specific stage, or native fallback."""
+        out_dir = self.context.output_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
         plugins = get_plugins_for_stage(stage)
+
+        if stage == "cloud":
+            self.context.log("[*] Running stage: cloud...")
+            from .cloud import scan_cloud_assets
+            cnames = []
+            for d in self.context.dns_records:
+                cnames.extend(d.get("cnames") or [])
+            urls = [u["url"] for u in self.context.urls if "url" in u]
+            assets = scan_cloud_assets(
+                self.context.domain,
+                cnames=cnames,
+                urls=urls,
+                timeout=self.context.timeout or 5,
+            )
+            self.context.cloud_assets.extend(assets)
+            self.context.log(f"[+] Identified {len(assets)} cloud storage assets")
+            self.context.stage_status[stage] = "completed"
+            return
+
+        if stage == "bypass":
+            self.context.log("[*] Running stage: bypass...")
+            from .bypass import check_forbidden_hosts
+            findings = check_forbidden_hosts(
+                self.context.live_hosts,
+                timeout=self.context.timeout or 5,
+            )
+            self.context.bypasses.extend(findings)
+            self.context.log(f"[+] Identified {len(findings)} 403/401 bypass opportunities")
+            self.context.stage_status[stage] = "completed"
+            return
+
         if not plugins:
+            if stage == "permute":
+                self.context.log("[*] Running stage: permute...")
+                from .permutation import generate_permutations
+                self.context.log("[*] Using native Python permutation engine...")
+                perms = generate_permutations(self.context.subdomains, self.context.domain)
+                in_scope = filter_in_scope_targets(perms, self.context.scope_data, log_fn=self.context.log)
+                for p in in_scope:
+                    if p not in self.context.subdomains:
+                        self.context.subdomains.append(p)
+                subs_file = out_dir / "subdomains.txt"
+                subs_file.write_text(
+                    "\n".join(self.context.subdomains) + "\n" if self.context.subdomains else "",
+                    encoding="utf-8",
+                )
+                self.context.log(f"[+] Generated {len(in_scope)} in-scope permutation candidates")
+                self.context.stage_status[stage] = "completed"
+                return
+
+            if stage == "params":
+                self.context.log("[*] Running stage: params...")
+                from .mining import extract_parameters_from_urls
+                url_strs = [u["url"] for u in self.context.urls if "url" in u]
+                param_map = extract_parameters_from_urls(url_strs)
+                param_records = [{"url": u, "params": ps, "source": "mining"} for u, ps in param_map.items()]
+                self.context.params.extend(param_records)
+                self.context.log(f"[+] Extracted {len(param_records)} parameter profiles from collected URLs")
+                self.context.stage_status[stage] = "completed"
+                return
+
             self.context.stage_status[stage] = "no_plugins"
             return
 
@@ -315,6 +413,33 @@ class Pipeline:
             executed_any = True
 
         if not executed_any:
+            if stage == "permute":
+                from .permutation import generate_permutations
+                self.context.log("[*] Falling back to native Python permutation engine...")
+                perms = generate_permutations(self.context.subdomains, self.context.domain)
+                in_scope = filter_in_scope_targets(perms, self.context.scope_data, log_fn=self.context.log)
+                for p in in_scope:
+                    if p not in self.context.subdomains:
+                        self.context.subdomains.append(p)
+                subs_file = out_dir / "subdomains.txt"
+                subs_file.write_text(
+                    "\n".join(self.context.subdomains) + "\n" if self.context.subdomains else "",
+                    encoding="utf-8",
+                )
+                self.context.log(f"[+] Generated {len(in_scope)} in-scope permutation candidates")
+                self.context.stage_status[stage] = "completed"
+                return
+
+            if stage == "params":
+                from .mining import extract_parameters_from_urls
+                url_strs = [u["url"] for u in self.context.urls if "url" in u]
+                param_map = extract_parameters_from_urls(url_strs)
+                param_records = [{"url": u, "params": ps, "source": "mining"} for u, ps in param_map.items()]
+                self.context.params.extend(param_records)
+                self.context.log(f"[+] Extracted {len(param_records)} parameter profiles from collected URLs")
+                self.context.stage_status[stage] = "completed"
+                return
+
             self.context.stage_status[stage] = "skipped_tools_missing"
         else:
             self.context.stage_status[stage] = "completed"
@@ -357,6 +482,28 @@ class Pipeline:
                 encoding="utf-8",
             )
             self.context.log(f"[+] Found {len(hosts)} in-scope subdomains via {plugin.name}")
+
+        elif stage == "permute":
+            subs_file = out_dir / "subdomains.txt"
+            target = str(subs_file) if subs_file.exists() else self.context.domain
+            cmd = plugin.build_command(target)
+            code, stdout, stderr = plugin.run_command_safe(
+                cmd, timeout=self.context.timeout
+            )
+            records = plugin.parse_output(stdout, stderr)
+            raw_hosts = [r["host"] for r in records if "host" in r]
+            hosts = filter_in_scope_targets(
+                raw_hosts, self.context.scope_data, log_fn=self.context.log
+            )
+            for h in hosts:
+                if h not in self.context.subdomains:
+                    self.context.subdomains.append(h)
+            subs_file = out_dir / "subdomains.txt"
+            subs_file.write_text(
+                "\n".join(self.context.subdomains) + "\n" if self.context.subdomains else "",
+                encoding="utf-8",
+            )
+            self.context.log(f"[+] Generated {len(hosts)} in-scope permutations via {plugin.name}")
 
         elif stage == "dns":
             subs_in_scope = filter_in_scope_targets(
@@ -451,10 +598,29 @@ class Pipeline:
                     [url_str], self.context.scope_data, log_fn=self.context.log
                 ):
                     in_scope_records.append(r)
+            from .mining import declutter_urls
+            raw_url_strs = [r["url"] for r in in_scope_records if r.get("url")]
+            decluttered = declutter_urls(raw_url_strs)
+            in_scope_records = [{"url": u, "source": plugin.name} for u in decluttered]
             self.context.urls.extend(in_scope_records)
             self.context.log(
                 f"[+] Collected {len(in_scope_records)} in-scope URLs via {plugin.name}"
             )
+
+        elif stage == "params":
+            live_file = out_dir / "live.txt"
+            target = str(live_file) if live_file.exists() else self.context.domain
+            cmd = plugin.build_command(
+                target,
+                threads=self.context.threads,
+                rate=self.context.rate,
+            )
+            code, stdout, stderr = plugin.run_command_safe(
+                cmd, timeout=self.context.timeout
+            )
+            records = plugin.parse_output(stdout, stderr)
+            self.context.params.extend(records)
+            self.context.log(f"[+] Discovered {len(records)} parameter mappings via {plugin.name}")
 
         elif stage == "ports":
             subs_in_scope = filter_in_scope_targets(

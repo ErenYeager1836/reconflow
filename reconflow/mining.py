@@ -172,3 +172,126 @@ def filter_js_urls(urls: List[str]) -> List[str]:
         if path.endswith(".js") or ".js?" in u.lower():
             js_urls.append(u)
     return js_urls
+
+
+# Static noise extensions that rarely yield web vulnerabilities
+STATIC_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".bmp", ".tif", ".tiff",
+    ".css", ".woff", ".woff2", ".ttf", ".eot", ".otf",
+    ".mp4", ".mp3", ".avi", ".mov", ".mkv", ".webm", ".flv", ".wav", ".ogg",
+    ".pdf", ".zip", ".tar", ".gz", ".tgz", ".rar", ".7z", ".bz2", ".xz",
+    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".exe", ".dmg", ".iso", ".apk", ".bin",
+}
+
+# Parameter patterns that are especially valuable in bug bounty (IDOR, SSRF, XSS, Redirect, LFI)
+HIGH_VALUE_PARAMS = {
+    "id", "user", "username", "account", "email", "uid", "uuid", "file", "filename",
+    "path", "folder", "url", "redirect", "next", "dest", "destination", "return",
+    "target", "r", "u", "callback", "token", "auth", "key", "api_key", "secret",
+    "query", "q", "search", "cmd", "exec", "eval", "command", "debug", "admin",
+    "role", "source", "view", "page_name", "doc", "action",
+}
+
+
+def declutter_urls(urls: List[str], max_param_variants: int = 2) -> List[str]:
+    """Normalize and declutter URLs by eliminating static asset noise and redundant query patterns.
+
+    Inspired by `uro`. Strips fragments, default ports, static media extensions,
+    and collapses URLs with identical path and parameter keys into representative samples.
+    """
+    cleaned: List[str] = []
+    seen_exact: Set[str] = set()
+    pattern_counts: Dict[str, int] = {}
+
+    for raw_url in urls:
+        if not raw_url or not isinstance(raw_url, str):
+            continue
+        u = raw_url.strip()
+        if not u.startswith(("http://", "https://")):
+            continue
+
+        try:
+            parsed = urlparse(u)
+        except Exception:
+            continue
+
+        # 1. Filter out static file extensions
+        path_lower = parsed.path.lower()
+        # Extract extension if any
+        dot_idx = path_lower.rfind(".")
+        if dot_idx != -1:
+            ext = path_lower[dot_idx:]
+            # Only consider extension if it doesn't contain a slash
+            if "/" not in ext and ext in STATIC_EXTENSIONS:
+                continue
+
+        # 2. Normalize scheme and netloc (strip default ports :80 and :443)
+        scheme = parsed.scheme.lower()
+        netloc = parsed.netloc.lower()
+        if scheme == "http" and netloc.endswith(":80"):
+            netloc = netloc[:-3]
+        elif scheme == "https" and netloc.endswith(":443"):
+            netloc = netloc[:-4]
+
+        # 3. Strip fragment
+        path = parsed.path or "/"
+
+        # 4. Handle query parameters
+        query = parsed.query
+        if query:
+            # Parse parameters and sort keys
+            from urllib.parse import parse_qsl, urlencode
+            param_pairs = parse_qsl(query, keep_blank_values=True)
+            if not param_pairs:
+                clean_url = f"{scheme}://{netloc}{path}"
+                pattern_key = f"{scheme}://{netloc}{path}"
+            else:
+                # Group parameter keys
+                param_keys = tuple(sorted(k.lower() for k, _ in param_pairs))
+                has_high_value = any(k in HIGH_VALUE_PARAMS for k in param_keys)
+                
+                # Build canonical query with sorted keys
+                sorted_pairs = sorted(param_pairs, key=lambda x: x[0].lower())
+                clean_query = urlencode(sorted_pairs)
+                clean_url = f"{scheme}://{netloc}{path}?{clean_query}"
+                pattern_key = f"{scheme}://{netloc}{path}?{'&'.join(param_keys)}"
+
+                # For high value parameters allow more variants, otherwise limit
+                limit = max_param_variants + 2 if has_high_value else max_param_variants
+                count = pattern_counts.get(pattern_key, 0)
+                if count >= limit:
+                    continue
+                pattern_counts[pattern_key] = count + 1
+        else:
+            clean_url = f"{scheme}://{netloc}{path}"
+            pattern_key = clean_url
+
+        if clean_url not in seen_exact:
+            seen_exact.add(clean_url)
+            cleaned.append(clean_url)
+
+    return cleaned
+
+
+def extract_parameters_from_urls(urls: List[str]) -> Dict[str, List[str]]:
+    """Extract distinct parameter names observed across URLs."""
+    from urllib.parse import parse_qsl
+    param_map: Dict[str, Set[str]] = {}
+
+    for u in urls:
+        try:
+            parsed = urlparse(u)
+            if parsed.query:
+                base = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+                pairs = parse_qsl(parsed.query, keep_blank_values=True)
+                if pairs:
+                    if base not in param_map:
+                        param_map[base] = set()
+                    for k, _ in pairs:
+                        param_map[base].add(k)
+        except Exception:
+            continue
+
+    return {k: sorted(v) for k, v in param_map.items()}
+

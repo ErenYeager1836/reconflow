@@ -186,6 +186,17 @@ def build_parser():
         action="store_true",
         help="Enable all analysis and audit modules across the scan",
     )
+    p_scan.add_argument(
+        "--cloud",
+        action="store_true",
+        help="Discover and verify cloud storage buckets (S3, GCS, Azure) associated with target",
+    )
+    p_scan.add_argument(
+        "--bypass-403",
+        action="store_true",
+        dest="bypass_403",
+        help="Test 401/403 endpoints for non-destructive header and path access bypasses",
+    )
 
     # diff subcommand
     p_diff = subparsers.add_parser(
