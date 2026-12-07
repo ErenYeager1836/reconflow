@@ -1132,7 +1132,7 @@ def _run_scan(args):
                     if isinstance(u, dict) and u.get("url")
                 ] or live
                 if url_targets:
-                    analyze_parameters(url_targets, out_dir)
+                    analyze_parameters([], url_targets, out_dir)
             except Exception as e:
                 print(f"[!] Parameters analysis error: {e}")
 

@@ -2,6 +2,11 @@
 
 All notable changes to `reconflow` will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- `--params`/`--full-audit` parameter analysis stage: `scan.py` was calling `analyze_parameters(url_targets, out_dir)`, but `params_analyzer.analyze_parameters()`'s real signature is `(params_list, urls_list, output_dir=None)`. The two-argument call silently bound `out_dir` (a `Path`) to the `urls_list` parameter, which the function then tried to iterate over, raising `'PosixPath' object is not iterable` on every run (caught and logged, never surfaced). The parameter analysis matrix (`param_matrix.json`) was never generated. Fixed the call site to pass the correct three arguments; added a regression test (`tests/test_scan_extended.py::test_scan_with_params_writes_param_matrix`) that fails without the fix.
+
 ## [0.5.0] - 2026-11-09
 
 ### Added
