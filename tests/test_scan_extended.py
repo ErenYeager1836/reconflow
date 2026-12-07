@@ -169,6 +169,74 @@ class TestScanExtended(unittest.TestCase):
             self.assertIn("api.target.test", subs)
             self.assertGreaterEqual(len(subs), 3)
 
+    @patch("reconflow.scan.check_tools")
+    @patch("reconflow.scan.find_subdomains", return_value=["target.test"])
+    @patch("reconflow.scan.detect_wildcard", return_value=set())
+    @patch(
+        "reconflow.scan.probe_hosts",
+        return_value=(
+            ["https://target.test/api?user_id=1&redirect=https://evil.test"],
+            [{"url": "https://target.test/api?user_id=1&redirect=https://evil.test"}],
+        ),
+    )
+    def test_scan_with_params_writes_param_matrix(
+        self,
+        mock_probe,
+        mock_wildcard,
+        mock_subs,
+        mock_check_tools,
+    ):
+        """Regression test for the --params stage: analyze_parameters() must be called
+        with its real (params_list, urls_list, output_dir) signature. A prior regression
+        called it as analyze_parameters(url_targets, out_dir), which silently failed with
+        "'PosixPath' object is not iterable" and never wrote param_matrix.json."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            args = MagicMock(
+                domain="target.test",
+                output=str(tmp_path),
+                threads=5,
+                timeout=2,
+                keep_wildcard=False,
+                json_report=False,
+                csv=False,
+                screenshots=False,
+                scope=None,
+                stages=None,
+                skip=None,
+                rate=None,
+                dry_run=False,
+                resume=False,
+                intrusive=False,
+                silent=True,
+                axfr=False,
+                dns_sec=False,
+                full_audit=False,
+                permute=False,
+                params=True,
+                cache_audit=False,
+                jwt=False,
+                cve_correlate=False,
+                github_leaks=False,
+                audits=False,
+            )
+            run_scan(args)
+
+            out_dir = tmp_path / "target.test"
+            matrix_file = out_dir / "param_matrix.json"
+            self.assertTrue(matrix_file.is_file())
+            matrix = json.loads(matrix_file.read_text(encoding="utf-8"))
+            self.assertGreater(matrix["total_parameters_evaluated"], 0)
+            categories = matrix["categories"]
+            matched_idor = {
+                p["name"] for p in categories["idor_bola"]["matched_params"]
+            }
+            matched_ssrf = {
+                p["name"] for p in categories["ssrf_open_redirect"]["matched_params"]
+            }
+            self.assertIn("user_id", matched_idor)
+            self.assertIn("redirect", matched_ssrf)
+
 
 if __name__ == "__main__":
     unittest.main()
