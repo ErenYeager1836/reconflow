@@ -1,6 +1,7 @@
 """reconflow.scope - Program scope parsing, validation, and enforcement."""
 
 import ipaddress
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -29,6 +30,13 @@ def normalize_host(target: str) -> str:
         s = s.split("/", 1)[0]
         s = s.split("?", 1)[0]
         s = s.split("#", 1)[0]
+
+    # A backslash or whitespace in the authority means parsers disagree about
+    # the host: WHATWG URL parsers (browsers, many crawlers) read a backslash as '/',
+    # so "evil.test<backslash>@in-scope.example" points at evil.test, while urllib-style
+    # userinfo splitting yields in-scope.example. Fail closed.
+    if "\\" in s or any(c.isspace() for c in s):
+        return ""
 
     # Strip userinfo (user:pass@host)
     if "@" in s:
@@ -81,22 +89,22 @@ class ScopeRule:
         elif clean_raw.startswith("+"):
             clean_raw = clean_raw[1:].strip()
 
-        # Check CIDR / IP
-        try:
-            net = ipaddress.ip_network(clean_raw, strict=False)
+        # Check CIDR / IP (before host normalization, which would cut "/24")
+        for candidate in (clean_raw, norm):
+            try:
+                net = ipaddress.ip_network(candidate, strict=False)
+            except ValueError:
+                continue
             self.is_ip_network = True
             self.network = net
             return
-        except ValueError:
-            pass
 
-        # Check wildcard domain (*.example.com)
-        if clean_raw.startswith("*."):
-            apex = clean_raw[2:].strip().rstrip(".").lower()
-            if "://" in apex:
-                apex = normalize_host(apex)
+        # Check wildcard domain (*.example.com). Programs often publish these as
+        # URLs ("https://*.example.com/", "*.example.com:443"), so match on the
+        # normalized host rather than the raw text.
+        if norm.startswith("*."):
             self.is_wildcard = True
-            self.wildcard_apex = apex
+            self.wildcard_apex = norm[2:]
             return
 
         # Exact domain
@@ -141,6 +149,9 @@ class ScopeRule:
         return False
 
 
+_INLINE_COMMENT = re.compile(r"\s+#.*$")
+
+
 def load_scope(scope_file_path: str or Path) -> dict:
     """Load and parse a scope file.
 
@@ -158,7 +169,9 @@ def load_scope(scope_file_path: str or Path) -> dict:
     except Exception as e:
         raise ScopeError(f"Scope file is unreadable: {path} ({e})")
 
-    lines = [line.strip() for line in content.splitlines()]
+    # Drop inline comments ("admin.example.com  # do not test"). A '#' must
+    # follow whitespace to start a comment, so URL fragments are left alone.
+    lines = [_INLINE_COMMENT.sub("", line).strip() for line in content.splitlines()]
     non_comment_lines = [
         line for line in lines
         if line and not line.startswith("#")
@@ -291,7 +304,11 @@ def can_scan_domain(domain: str, scope: dict) -> tuple:
             if norm.endswith(f".{rule.wildcard_apex}"):
                 return True, ""
         elif rule.is_exact_domain:
-            if rule.exact_domain == norm or rule.exact_domain.endswith(f".{norm}"):
+            if rule.exact_domain == norm:
+                return True, ""
+            # A parent of an in-scope host may be used as the enumeration seed,
+            # but never a bare TLD such as "com".
+            if "." in norm and rule.exact_domain.endswith(f".{norm}"):
                 return True, ""
 
     return False, f"Target '{norm}' does not match any in-scope rule in the scope file"
