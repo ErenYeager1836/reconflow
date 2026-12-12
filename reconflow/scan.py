@@ -745,6 +745,64 @@ def _run_scan(args):
                 else []
             )
 
+        if "permute" in active_stages and "permute" not in completed_stages:
+            print("[*] Running stage: permute...")
+            from .pipeline import filter_in_scope_targets
+
+            perm_candidates = []
+            subs_file = out_dir / "subdomains.txt"
+            if subs:
+                from .plugins import AlterxPlugin
+
+                alterx = AlterxPlugin()
+                if alterx.is_installed():
+                    try:
+                        cmd = alterx.build_command(str(subs_file))
+                        code, stdout, stderr = alterx.run_command_safe(
+                            cmd, timeout=timeout or 300
+                        )
+                        records = alterx.parse_output(stdout, stderr)
+                        perm_candidates = [r["host"] for r in records if "host" in r]
+                    except Exception as e:
+                        print(f"[!] alterx failed: {e}")
+                if not perm_candidates:
+                    if not alterx.is_installed():
+                        print(
+                            "[*] alterx not found. Using native Python permutation engine."
+                        )
+                    from .permutation import generate_permutations
+
+                    perm_candidates = generate_permutations(subs, domain)
+            else:
+                from .permutation import generate_permutations
+
+                perm_candidates = generate_permutations(subs, domain)
+
+            # Hard gate: every generated candidate must clear reconflow.scope
+            # BEFORE it is ever handed to DNS resolution or HTTP probing.
+            perms_in_scope = filter_in_scope_targets(perm_candidates, scope_data)
+            new_perms = [p for p in perms_in_scope if p not in subs]
+            subs.extend(new_perms)
+            (out_dir / "subdomains.txt").write_text(
+                "\n".join(subs) + ("\n" if subs else ""), encoding="utf-8"
+            )
+            for s in new_perms:
+                history.record_subdomain(run_dir, s)
+            print(
+                f"[+] Generated {len(perm_candidates)} permutation candidate(s), "
+                f"{len(new_perms)} passed scope filtering and were queued for "
+                "DNS/HTTP verification"
+            )
+            try:
+                from . import db
+
+                db.save_subdomains(db_path, domain, run_id, subs)
+                db.record_stage_completed(db_path, run_id, "permute")
+            except Exception:
+                pass
+            if "permute" not in completed_stages:
+                completed_stages.append("permute")
+
         screenshots = []
         if not subs:
             print("[!] No in-scope subdomains left to probe.")
