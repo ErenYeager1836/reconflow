@@ -1,9 +1,12 @@
-# HackerOne Scope for crypto.com
-# In-scope wildcard domains
-*.crypto.com
-*.mona.co
+# Example program scope. Lines starting with # are comments, and so is
+# anything after " #" on a line.
 
-# Explicit out-of-scope exclusions
-!swap-contracts
-!cro-staking
-!chain-desktop-wallet
+# In scope
+*.example.com
+example.com
+203.0.113.0/24            # documentation range used as an example
+
+# Out of scope: prefix with !, - or out:
+!admin.example.com        # production admin panel, do not test
+!https://*.corp.example.com/
+out: 203.0.113.128/25

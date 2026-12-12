@@ -8,8 +8,6 @@ Run it on a schedule against a bug bounty target and get told about new subdomai
 [![PyPI](https://img.shields.io/pypi/v/reconflow)](https://pypi.org/project/reconflow/)
 [![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 
-![demo](docs/demo.gif)  <!-- recorded from a domain I own, see docs/DEMO.md -->
-
 ## Who this is for
 
 Solo bug bounty hunters who already use subfinder and httpx and want to know when something new shows up, without maintaining a pile of shell scripts and `anew` files.
@@ -42,11 +40,29 @@ reconflow diff example.com
 
 ## Example output
 
-<!-- PASTE REAL OUTPUT from docs/DEMO.md here. State which domain it came from. -->
+`reconflow scope` against [`scope.txt.example`](scope.txt.example), run locally (no network):
+
+```text
+$ reconflow scope scope.txt.example api.example.com admin.example.com \
+    vpn.corp.example.com 203.0.113.7 203.0.113.200 'http://evil.test\@api.example.com/' example.org
+[+] api.example.com: IN SCOPE
+[-] admin.example.com: OUT OF SCOPE
+[-] vpn.corp.example.com: OUT OF SCOPE
+[+] 203.0.113.7: IN SCOPE
+[-] 203.0.113.200: OUT OF SCOPE
+[-] http://evil.test\@api.example.com/: OUT OF SCOPE
+[-] example.org: OUT OF SCOPE
+```
+
+The example file uses inline comments (`!admin.example.com  # do not test`) and a wildcard written as a URL (`!https://*.corp.example.com/`), the way programs often publish scope. In 0.5.0 both of those exclusions silently matched nothing, and the same command reported `admin` and `vpn.corp` as in scope. See [CHANGELOG](CHANGELOG.md).
+
+A sample `reconflow diff` is under [Track Changes](#3-track-changes-diff). For a walkthrough on a domain you own, see [docs/DEMO.md](docs/DEMO.md).
 
 ---
 
 ## Architecture
+
+Design notes, scope model, data model, diff semantics and known weaknesses: [docs/DESIGN.md](docs/DESIGN.md).
 
 reconflow does not reinvent reconnaissance tools; it orchestrates them safely as external binaries, normalizes their outputs into SQLite, and detects changes over time:
 
@@ -367,7 +383,10 @@ reconflow scope scope.txt api.example.com admin.example.com 192.168.1.10
 
 #### Scope Rules & Upfront Guard
 - Exact hosts (`example.com`), wildcards (`*.example.com`), and CIDR blocks (`10.0.0.0/8`, `2001:db8::/32`).
+- Rules may be written as URLs (`https://*.example.com/`, `*.example.com:443`); only the host is used.
+- `#` starts a comment, at the start of a line or after whitespace (`!admin.example.com  # prod`).
 - Out-of-scope lines prefixed with `!`, `-`, or `out:` (e.g. `!admin.example.com`).
+- Hosts containing a backslash or whitespace are always out of scope, because URL parsers disagree about what host they name.
 - **Out-of-scope rules always take precedence** over in-scope rules.
 - **Upfront Target Guard**: `reconflow scan <domain> --scope scope.txt` validates the target domain upfront. If the target domain or its parent wildcard is not permitted in the scope file, `reconflow` refuses to scan and aborts immediately before invoking external binaries or initiating network requests.
 - **Wildcard vs. Apex Handling**: If a scope file contains only `*.example.com` and the scan target is the apex domain `example.com`, `reconflow` permits launching passive subdomain discovery (`subfinder -d example.com`) to locate in-scope subdomains. However, downstream HTTP probing and port scanning strictly drop `example.com` itself unless the apex is explicitly listed in the scope file.
@@ -483,10 +502,11 @@ Progress and diagnostics go to stderr, while stdout outputs discovered live HTTP
 
 ## Contributing
 
-The repository contains **232 automated tests** covering scope boundaries, differential comparison, and pipeline execution. Run tests and linting with:
+The repository has 260 automated tests covering scope boundaries, differential comparison, and pipeline execution. The suite blocks all network access (see `tests/__init__.py`) and runs in about 5 seconds; line coverage is 74% and CI fails below 70%. `tests/test_regressions.py` has one test per bug found by adversarial testing. Run tests and linting with:
 
 ```bash
 python -m unittest discover tests -v
+python -m coverage run --source=reconflow -m unittest discover tests && python -m coverage report
 flake8 reconflow tests --max-line-length=100 --ignore=E203,W503,W504
 ```
 
