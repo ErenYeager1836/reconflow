@@ -97,7 +97,7 @@ reconflow does not reinvent reconnaissance tools; it orchestrates them safely as
 - **Intelligent URL Decluttering (`uro`-inspired)**: Automatic noise reduction on harvested URLs; collapses duplicate query patterns, drops binary/font/media assets, normalizes paths, and safeguards critical bug bounty parameters (`id`, `redirect`, `token`, `admin`, `file`, `query`).
 - **403/401 Access Bypass Heuristics (`--bypass-403`)**: Probes forbidden endpoints using non-destructive header tampering (`X-Forwarded-For`, `X-Custom-IP-Authorization`, `X-Original-URL`, `X-Rewrite-URL`) and path mutations (`/%2e/`, `/path/.`).
 - **Cloud Storage Reconnaissance (`--cloud`)**: Discovers and checks access permissions for AWS S3, Google Cloud Storage, and Azure Blob storage assets identified via CNAMEs, scraped pages/JS, and naming permutations.
-- **Subdomain Permutation Engine (`--permute`)**: Generates intelligent multi-label subdomain mutations using `alterx` with a native Python permutation engine fallback.
+- **DNS Permutation & Alteration Stage (`--stages permutations`)**: Generates plausible alterations of already-discovered subdomains — environment prefixes/suffixes (`dev-`, `-staging`, `-prod`, `-test`), numeric suffixes (`api1`, `api-01`, `api2024`), single-character typo/look-alike substitutions (`login` -> `log1n`), and hyphenation/concatenation variants (`dev-api`, `dev.api`, `devapi`) — using `alterx` with a native Python permutation engine fallback. Every candidate is filtered through `reconflow.scope` **before** it is ever queued for DNS resolution or HTTP probing, then feeds directly into the existing `dns`/`http` stages to confirm which variants actually resolve and respond. Large-scale wordlist-driven permutation with wildcard-DNS filtering is also available standalone via `--permute`.
 - **Advanced Defensive Audits (`--audits`, `--full-audit`)**: 15 built-in zero-dependency security audits including cloud storage bucket discovery, DNSSEC/CAA verification, AXFR zone transfer tests, exposed sensitive files (`.git`, `.env`), WAF fingerprinting (`wafw00f` plugin + native checks), defensive HTTP security headers grading, and favicon hashing.
 - **Web & API Intelligence (`--jwt`, `--params`, `--cache-audit`)**: Dissects JWT tokens, checks `alg: none` and weak HMAC secrets, categorizes URL parameters for SSRF/IDOR/SQLi (using `arjun` or native miner), and tests for Web Cache Deception.
 - **Vulnerability & OSINT Engines (`--cve-correlate`, `--github-leaks`)**: Correlates detected software versions with the NVD CVE API v2.0 and queries public GitHub code for leaked credentials or secrets referencing the domain.
@@ -225,6 +225,11 @@ reconflow scan example.com --scope scope.txt
 # Run specific pipeline stages
 reconflow scan example.com --stages subdomains,http,urls
 
+# Discover subdomains, then generate and verify DNS permutations/alterations
+# (dev-, staging-, numeric suffixes, typos, hyphenation variants), feeding any
+# in-scope variant that resolves/responds into the same dns/http pipeline
+reconflow scan example.com --scope scope.txt --stages subdomains,permutations,dns,http
+
 # Skip port scanning or intrusive vulnerability tests
 reconflow scan example.com --skip ports,vulns
 
@@ -248,7 +253,7 @@ reconflow scan example.com --stages vulns --intrusive
 | `domain` | Target domain (required, must be in scope) |
 | `-o`, `--output` | Output folder (default: `output`) |
 | `--scope` | Path to scope file (drops out-of-scope targets before tool execution) |
-| `--stages` | Comma-separated list of stages to run (`subdomains`, `dns`, `http`, `permute`, `urls`, `params`, `cloud`, `bypass`, `ports`, `vulns`) |
+| `--stages` | Comma-separated list of stages to run (`subdomains`, `dns`, `http`, `permute`/`permutations`, `urls`, `params`, `cloud`, `bypass`, `ports`, `vulns`) |
 | `--skip` | Comma-separated list of stages to skip |
 | `--rate` | Rate limit in requests per second for supported tools (default: 50, use 0 for unlimited) |
 | `--threads` | Concurrency / thread count for external tools |
