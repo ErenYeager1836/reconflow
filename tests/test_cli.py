@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from reconflow import __version__
 from reconflow.cli import build_parser, main
 from reconflow.scan import run as run_scan
+from tests import scan_args
 
 
 class TestCLI(unittest.TestCase):
@@ -125,7 +126,7 @@ class TestScanRunner(unittest.TestCase):
         mock_probe.return_value = (["https://sub.example.com [200]"], None)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            args = MagicMock(
+            args = scan_args(
                 domain="example.com",
                 output=tmpdir,
                 threads=10,
