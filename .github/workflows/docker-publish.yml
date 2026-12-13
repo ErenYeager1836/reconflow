@@ -1,9 +1,21 @@
 name: Publish Docker image
 
+# Publishes ghcr.io/erenyeager1836/reconflow.
+#   - push to main  -> :edge
+#   - tag vX.Y.Z    -> :X.Y.Z, :X.Y, :latest
+#   - manual run    -> rebuilds an existing release: checks out tag vX.Y.Z,
+#                      builds it with this branch's Dockerfile, pushes
+#                      :X.Y.Z, :X.Y and :latest
 on:
   push:
+    branches: [main]
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing release to publish, e.g. 0.5.0 (tag v0.5.0 must exist)"
+        required: true
   pull_request:
     paths:
       - "Dockerfile"
@@ -21,6 +33,23 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Use the release's source for a manual run
+        id: src
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git fetch --depth=1 origin "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+          # Build exactly the release's files, but with this branch's
+          # Dockerfile and .dockerignore (pinned, multi-arch toolchain).
+          mkdir -p /tmp/release
+          git archive "v${VERSION}" | tar -x -C /tmp/release
+          cp Dockerfile .dockerignore /tmp/release/
+          ACTUAL=$(python3 -c "import tomllib; print(tomllib.load(open('/tmp/release/pyproject.toml', 'rb'))['project']['version'])")
+          echo "requested=${VERSION} pyproject=${ACTUAL}"
+          test "${VERSION}" = "${ACTUAL}"
+          echo "context=/tmp/release" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -42,14 +71,18 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/reconflow
           tags: |
+            type=edge,branch=main
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=semver,pattern={{version}},value=v${{ inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ steps.src.outputs.context || '.' }}
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -62,7 +95,7 @@ jobs:
             TEST_IMAGE="reconflow-verify:test"
           else
             IMAGE_OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-            TEST_IMAGE="ghcr.io/${IMAGE_OWNER}/reconflow:${{ steps.meta.outputs.version }}"
+            TEST_IMAGE="ghcr.io/${IMAGE_OWNER}/reconflow@${{ steps.build.outputs.digest }}"
           fi
           docker run --rm --entrypoint id "$TEST_IMAGE" -u | tee /tmp/id-output
           grep -q '^10001$' /tmp/id-output
