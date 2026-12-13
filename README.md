@@ -6,6 +6,9 @@ Run it on a schedule against a bug bounty target and get told about new subdomai
 
 [![CI](https://github.com/ErenYeager1836/reconflow/actions/workflows/ci.yml/badge.svg)](https://github.com/ErenYeager1836/reconflow/actions)
 [![PyPI](https://img.shields.io/pypi/v/reconflow)](https://pypi.org/project/reconflow/)
+[![Downloads](https://img.shields.io/pypi/dm/reconflow)](https://pypistats.org/packages/reconflow)
+[![Dependent repos](https://img.shields.io/librariesio/dependent-repos/pypi/reconflow)](https://libraries.io/pypi/reconflow/usage)
+[![Dependent packages](https://img.shields.io/librariesio/dependents/pypi/reconflow)](https://libraries.io/pypi/reconflow/dependents)
 [![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 
 ![demo](docs/demo.gif)  <!-- recorded from a domain I own, see docs/DEMO.md -->
