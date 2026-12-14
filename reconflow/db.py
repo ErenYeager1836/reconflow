@@ -21,10 +21,44 @@ def get_db(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _migrate_findings_unique_key(conn: sqlite3.Connection) -> None:
+    """Rebuild a findings table created before matched_at was part of its key.
+
+    The old key (domain, template_id, host, matcher_name, run_id) made
+    INSERT OR IGNORE drop every finding after the first that shared a template
+    and host, e.g. a second public bucket or a second bypassed path.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'findings'"
+    ).fetchone()
+    if row is None or "matched_at, run_id)" in row[0]:
+        return
+    conn.executescript("""
+        ALTER TABLE findings RENAME TO findings_old;
+        CREATE TABLE findings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            domain TEXT NOT NULL,
+            template_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'info',
+            host TEXT NOT NULL,
+            matched_at TEXT NOT NULL,
+            matcher_name TEXT DEFAULT '',
+            description TEXT DEFAULT '',
+            run_id TEXT NOT NULL,
+            discovered_at TEXT NOT NULL,
+            UNIQUE(domain, template_id, host, matcher_name, matched_at, run_id)
+        );
+        INSERT INTO findings SELECT * FROM findings_old;
+        DROP TABLE findings_old;
+    """)
+
+
 def init_db(db_path: Path) -> sqlite3.Connection:
     """Initialize SQLite database tables and indices for target state."""
     conn = get_db(db_path)
     with conn:
+        _migrate_findings_unique_key(conn)
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS runs (
             id TEXT PRIMARY KEY,
@@ -104,7 +138,7 @@ def init_db(db_path: Path) -> sqlite3.Connection:
             description TEXT DEFAULT '',
             run_id TEXT NOT NULL,
             discovered_at TEXT NOT NULL,
-            UNIQUE(domain, template_id, host, matcher_name, run_id)
+            UNIQUE(domain, template_id, host, matcher_name, matched_at, run_id)
         );
 
         CREATE INDEX IF NOT EXISTS idx_runs_domain ON runs(domain);
@@ -353,7 +387,7 @@ def save_ports(
 def save_findings(
     db_path: Path, domain: str, run_id: str, findings: List[Dict[str, Any]]
 ) -> None:
-    """Persist nuclei vulnerability findings into the database."""
+    """Persist findings (nuclei and built-in audits) into the database."""
     conn = init_db(db_path)
     now = _get_utc_now()
     with conn:

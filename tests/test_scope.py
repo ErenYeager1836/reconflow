@@ -14,6 +14,7 @@ from reconflow.scope import (
     load_scope,
     normalize_host,
 )
+from tests import scan_args
 
 
 class TestScopeMatching(unittest.TestCase):
@@ -190,7 +191,7 @@ class TestScopeCLIAndScanIntegration(unittest.TestCase):
             scope_file = sf.name
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            args = MagicMock(
+            args = scan_args(
                 domain="example.com",
                 output=tmpdir,
                 scope=scope_file,

@@ -5,6 +5,7 @@ and exposed secrets/tokens. All discovered credentials are strictly masked
 (e.g., AKIA****************) and never output or stored in plaintext.
 """
 
+import hashlib
 import re
 from typing import Any, Dict, List, Optional, Set
 from urllib.parse import urljoin, urlparse
@@ -80,6 +81,11 @@ def mask_secret(raw: str, prefix_len: int = 4) -> str:
     return masked
 
 
+def secret_fingerprint(raw: str) -> str:
+    """Short SHA-256 digest that tells two secrets apart without revealing either."""
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
 def mine_js_content(
     content: str,
     base_url: str = "",
@@ -149,11 +155,16 @@ def mine_js_content(
             for match in sec["pattern"].finditer(line):
                 raw = match.group(1)
                 masked = mask_secret(raw, prefix_len=sec["prefix_len"])
-                if masked not in seen_secrets:
-                    seen_secrets.add(masked)
+                # Dedupe on a digest of the raw value, not the masked form:
+                # every AWS key masks to "AKIA" + 16 stars, so keying on the
+                # mask dropped every key after the first.
+                fingerprint = secret_fingerprint(raw)
+                if fingerprint not in seen_secrets:
+                    seen_secrets.add(fingerprint)
                     secrets.append({
                         "type": sec["name"],
                         "masked": masked,
+                        "fingerprint": fingerprint,
                         "line": line_idx,
                     })
 

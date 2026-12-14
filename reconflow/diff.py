@@ -156,7 +156,10 @@ def compare(old, new, triage_hosts=None):
             new_urls_list.append(url_str.strip())
     new_urls = sorted(set(new_urls_list))
 
-    # 3. New nuclei findings (deduped by template-id + host + matcher)
+    # 3. New findings (deduped by template-id + host + matcher + location).
+    # matched_at is part of the key: built-in audits report every finding with
+    # host=<domain>, so without it a second public bucket or bypassed path
+    # would never show up as new.
     def _finding_key(f):
         if not isinstance(f, dict):
             return str(f)
@@ -164,6 +167,7 @@ def compare(old, new, triage_hosts=None):
             (f.get("template_id") or f.get("template-id") or "").strip().lower(),
             (f.get("host") or "").strip().lower(),
             (f.get("matcher_name") or f.get("matcher-name") or "").strip().lower(),
+            (f.get("matched_at") or f.get("matched-at") or "").strip(),
         )
 
     old_findings_keys = {_finding_key(f) for f in old.get("findings") or []}

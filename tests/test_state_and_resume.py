@@ -3,9 +3,10 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from reconflow import db, diff, scan
+from tests import scan_args
 
 
 class TestSQLiteDB(unittest.TestCase):
@@ -225,7 +226,7 @@ class TestResumeScan(unittest.TestCase):
             }],
         )
 
-        args = MagicMock()
+        args = scan_args()
         args.domain = self.domain
         args.output = str(self.out_dir)
         args.resume = True

@@ -177,6 +177,49 @@ def find_subdomains(domain, out_file):
     return subs_sorted
 
 
+def _live_urls(live):
+    """Bare URLs from live-host display lines ("https://a.example [200] [Title]")."""
+    urls = []
+    for line in live or []:
+        tokens = line.split() if isinstance(line, str) else []
+        if tokens and tokens[0].startswith(("http://", "https://")):
+            urls.append(tokens[0])
+    return urls
+
+
+def _url_strings(urls):
+    """URL strings from a list that may hold plain strings or {"url": ...} records."""
+    out = []
+    for u in urls or []:
+        if isinstance(u, dict):
+            u = u.get("url")
+        if isinstance(u, str) and u.strip():
+            out.append(u.strip())
+    return out
+
+
+def _dedupe_findings(findings):
+    """Drop repeated findings, keeping first-seen order."""
+    seen = set()
+    out = []
+    for f in findings:
+        key = json.dumps(f, sort_keys=True, default=str) if isinstance(f, dict) else repr(f)
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
+
+
+def _write_live_urls(out_dir, live, scope_data):
+    """Write in-scope bare URLs to live_urls.txt for tools that take a URL list."""
+    from .pipeline import filter_in_scope_targets
+
+    urls = filter_in_scope_targets(_live_urls(live), scope_data)
+    path = out_dir / "live_urls.txt"
+    path.write_text("\n".join(urls) + ("\n" if urls else ""), encoding="utf-8")
+    return path, urls
+
+
 def probe_hosts(
     subs_file,
     out_file,
@@ -943,8 +986,10 @@ def _run_scan(args):
                     if url_tool.name in ("gau", "waybackurls"):
                         cmd = url_tool.build_command(domain, threads=threads)
                     else:
-                        live_file = out_dir / "live.txt"
-                        target = str(live_file) if live_file.exists() else domain
+                        # live.txt holds display lines ("url [200] [title]"),
+                        # so hand the crawler a file of bare URLs instead.
+                        live_urls_file, live_urls = _write_live_urls(out_dir, live, scope_data)
+                        target = str(live_urls_file) if live_urls else domain
                         cmd = url_tool.build_command(target, threads=threads, rate=rate)
                     code, stdout, stderr = url_tool.run_command_safe(
                         cmd, timeout=timeout or 300
@@ -1064,9 +1109,11 @@ def _run_scan(args):
             vulns_file = out_dir / "vulns.json"
             if vulns_file.exists():
                 try:
-                    vuln_records = json.loads(vulns_file.read_text(encoding="utf-8"))
+                    vuln_records.extend(
+                        json.loads(vulns_file.read_text(encoding="utf-8"))
+                    )
                 except Exception:
-                    vuln_records = []
+                    pass
         elif stages_arg is not None and "vulns" in active_stages and live:
             from .plugins import NucleiPlugin
             from .pipeline import filter_in_scope_targets
@@ -1079,11 +1126,12 @@ def _run_scan(args):
                 )
             else:
                 try:
-                    in_scope_live = filter_in_scope_targets(live, scope_data)
-                    live_file = out_dir / "live.txt"
-                    live_file.write_text("\n".join(in_scope_live) + "\n", encoding="utf-8")
+                    # live holds display lines; passing them to the scope gate
+                    # raised "Invalid IPv6 URL" on the "[200]" suffix, so
+                    # nuclei never ran.
+                    live_urls_file, _ = _write_live_urls(out_dir, live, scope_data)
                     cmd = nuclei.build_command(
-                        str(live_file),
+                        str(live_urls_file),
                         threads=threads,
                         rate=rate,
                         intrusive=intrusive,
@@ -1091,15 +1139,18 @@ def _run_scan(args):
                     code, stdout, stderr = nuclei.run_command_safe(
                         cmd, timeout=timeout or 600
                     )
-                    vuln_records = nuclei.parse_output(stdout, stderr)
+                    # Extend, never replace: bypass and cloud findings were
+                    # collected into vuln_records before this stage ran.
+                    nuclei_records = nuclei.parse_output(stdout, stderr)
+                    vuln_records.extend(nuclei_records)
                     (out_dir / "vulns.json").write_text(
                         json.dumps(vuln_records, indent=2), encoding="utf-8"
                     )
-                    print(f"[+] Found {len(vuln_records)} findings")
+                    print(f"[+] Found {len(nuclei_records)} findings")
                     try:
                         from . import db
 
-                        db.save_findings(db_path, domain, run_id, vuln_records)
+                        db.save_findings(db_path, domain, run_id, nuclei_records)
                     except Exception:
                         pass
                 except Exception as e:
@@ -1184,11 +1235,7 @@ def _run_scan(args):
             try:
                 from .params_analyzer import analyze_parameters
 
-                url_targets = [
-                    u["url"]
-                    for u in all_urls
-                    if isinstance(u, dict) and u.get("url")
-                ] or live
+                url_targets = _url_strings(all_urls) or _live_urls(live)
                 if url_targets:
                     analyze_parameters([], url_targets, out_dir)
             except Exception as e:
@@ -1221,11 +1268,7 @@ def _run_scan(args):
             try:
                 from .jwt_analyzer import audit_jwts, extract_jwts
 
-                candidate_urls = [
-                    u["url"]
-                    for u in all_urls
-                    if isinstance(u, dict) and u.get("url")
-                ] or live
+                candidate_urls = _url_strings(all_urls) or _live_urls(live)
                 found_tokens: set[str] = set()
                 for u in candidate_urls:
                     for token in extract_jwts(u):
@@ -1319,11 +1362,7 @@ def _run_scan(args):
                     grade_security_headers,
                 )
 
-                all_url_strings = [
-                    u["url"]
-                    for u in all_urls
-                    if isinstance(u, dict) and u.get("url")
-                ]
+                all_url_strings = _url_strings(all_urls)
                 detect_cloud_assets(all_url_strings, live, out_dir)
                 if live:
                     sens_files = audit_sensitive_files(
@@ -1345,6 +1384,11 @@ def _run_scan(args):
                 audit_email_security(domain, out_dir, timeout=timeout or 5)
             except Exception as e:
                 print(f"[!] Audits error: {e}")
+
+        # A resumed run reloads vulns.json (which already holds the audit
+        # findings of the interrupted run) and then reruns the audits, so drop
+        # exact repeats before writing anything out.
+        vuln_records = _dedupe_findings(vuln_records)
 
         # Update findings in DB and JSON if new records were generated
         if vuln_records:
