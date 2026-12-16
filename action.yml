@@ -1,0 +1,123 @@
+name: reconflow Recon Change Tracking
+description: "Scheduled recon of assets you are authorized to test: subdomains, DNS and HTTP, reporting only what changed."
+author: ErenYeager1836
+branding:
+  icon: radio
+  color: green
+
+inputs:
+  domain:
+    description: Domain to scan. It must be covered by the scope file; reconflow refuses anything out of scope
+    required: true
+  scope-file:
+    description: Scope file in your repository, relative to the workspace. Only assets you own or are authorized to test belong here
+    required: true
+  stages:
+    description: Pipeline stages to run (comma-separated)
+    default: subdomains,dns,http
+  skip:
+    description: Stages to skip (comma-separated); ports and vulns are skipped by default
+    default: ports,vulns
+  rate:
+    description: Requests per second limit
+    default: "30"
+  threads:
+    description: Worker threads
+    default: "10"
+  version:
+    description: reconflow container image tag, for example 0.5.0
+    default: 0.5.0
+  state:
+    description: Keep results between runs in the Actions cache so each run reports what is new ("true" or "false")
+    default: "true"
+  dry-run:
+    description: Print the execution plan without running any tool or sending any traffic ("true" or "false")
+    default: "false"
+  fail-on-change:
+    description: Fail the job when the diff shows new findings ("true" or "false")
+    default: "false"
+
+outputs:
+  changed:
+    description: '"true" when this run found something new compared with the previous run'
+    value: ${{ steps.run.outputs.changed }}
+  output-dir:
+    description: Directory holding the stored scan results
+    value: ${{ steps.run.outputs.output-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        RF_DOMAIN: ${{ inputs.domain }}
+        RF_SCOPE: ${{ inputs.scope-file }}
+        RF_STAGES: ${{ inputs.stages }}
+        RF_SKIP: ${{ inputs.skip }}
+        RF_RATE: ${{ inputs.rate }}
+        RF_THREADS: ${{ inputs.threads }}
+        RF_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        [[ "$RF_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || fail "domain must be a plain domain name"
+        [[ "$RF_STAGES" =~ ^[a-z_,]+$ ]] || fail "stages must be a comma-separated list of stage names"
+        [[ "$RF_SKIP" =~ ^[a-z_,]*$ ]] || fail "skip must be a comma-separated list of stage names"
+        [[ "$RF_RATE" =~ ^[0-9]+$ && "$RF_THREADS" =~ ^[0-9]+$ ]] || fail "rate and threads must be whole numbers"
+        [[ "$RF_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "version must look like 0.5.0"
+        scope="$(realpath -m "$GITHUB_WORKSPACE/$RF_SCOPE")"
+        case "$scope" in "$GITHUB_WORKSPACE"/*) ;; *) fail "scope-file must be inside the workspace" ;; esac
+        [ -f "$scope" ] || fail "scope-file '$RF_SCOPE' does not exist"
+    - name: Restore previous results
+      if: inputs.state == 'true' && inputs.dry-run != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/reconflow-output
+        key: reconflow-${{ inputs.domain }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: reconflow-${{ inputs.domain }}-
+    - name: Scan and diff
+      id: run
+      shell: bash
+      env:
+        RF_DOMAIN: ${{ inputs.domain }}
+        RF_SCOPE: ${{ inputs.scope-file }}
+        RF_STAGES: ${{ inputs.stages }}
+        RF_SKIP: ${{ inputs.skip }}
+        RF_RATE: ${{ inputs.rate }}
+        RF_THREADS: ${{ inputs.threads }}
+        RF_VERSION: ${{ inputs.version }}
+        RF_DRY: ${{ inputs.dry-run }}
+      run: |
+        set -uo pipefail
+        out="$RUNNER_TEMP/reconflow-output"
+        scope="$(realpath "$GITHUB_WORKSPACE/$RF_SCOPE")"
+        image="ghcr.io/erenyeager1836/reconflow:$RF_VERSION"
+        mkdir -p "$out"
+        sudo chown -R 10001:10001 "$out"    # the container runs as an unprivileged user
+        flags=(--scope /app/scope.txt --stages "$RF_STAGES" --rate "$RF_RATE" --threads "$RF_THREADS")
+        [ -n "$RF_SKIP" ] && flags+=(--skip "$RF_SKIP")
+        [ "$RF_DRY" = "true" ] && flags+=(--dry-run)
+        mounts=(-v "$out:/app/output" -v "$scope:/app/scope.txt:ro")
+        docker run --rm "${mounts[@]}" "$image" scan "$RF_DOMAIN" "${flags[@]}"
+        code=$?
+        changed=false
+        if [ "$code" -eq 0 ] && [ "$RF_DRY" != "true" ]; then
+          docker run --rm "${mounts[@]}" "$image" diff "$RF_DOMAIN" | tee "$RUNNER_TEMP/reconflow-diff.txt"
+          [ "${PIPESTATUS[0]}" -eq 1 ] && changed=true
+          { echo '### reconflow diff'; echo '```'; cat "$RUNNER_TEMP/reconflow-diff.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        sudo chown -R "$(id -u):$(id -g)" "$out"
+        echo "changed=$changed" >> "$GITHUB_OUTPUT"
+        echo "output-dir=$out" >> "$GITHUB_OUTPUT"
+        exit "$code"
+    - name: Save results for the next run
+      if: always() && inputs.state == 'true' && inputs.dry-run != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/reconflow-output
+        key: reconflow-${{ inputs.domain }}-${{ github.run_id }}-${{ github.run_attempt }}
+    - name: Fail on change
+      if: inputs.fail-on-change == 'true' && steps.run.outputs.changed == 'true'
+      shell: bash
+      run: echo "::error::reconflow found new results since the previous run" && exit 1

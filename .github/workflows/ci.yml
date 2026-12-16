@@ -32,3 +32,51 @@ jobs:
         run: python -m coverage run --source=reconflow -m unittest discover tests -v
       - name: Coverage
         run: python -m coverage report --fail-under=70
+
+  action-selftest:
+    name: GitHub Action works end to end (dry run, no traffic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Write a scope file (example.com is reserved for documentation, RFC 2606)
+        run: printf 'example.com\n*.example.com\n' > scope-selftest.txt
+      - name: A dry run must print the plan and send nothing
+        id: dry
+        uses: ./
+        with:
+          domain: example.com
+          scope-file: scope-selftest.txt
+          dry-run: "true"
+          state: "false"
+      - name: Check the outputs
+        env:
+          CHANGED: ${{ steps.dry.outputs.changed }}
+        run: test "$CHANGED" = "false"
+      - name: A domain outside the scope file must be refused
+        id: outofscope
+        uses: ./
+        continue-on-error: true
+        with:
+          domain: not-in-scope.example.org
+          scope-file: scope-selftest.txt
+          dry-run: "true"
+          state: "false"
+      - name: An injection attempt in the domain must be rejected before docker runs
+        id: injection
+        uses: ./
+        continue-on-error: true
+        with:
+          domain: "example.com; echo pwned"
+          scope-file: scope-selftest.txt
+          dry-run: "true"
+          state: "false"
+      - name: Check both were refused
+        env:
+          A: ${{ steps.outofscope.outcome }}
+          B: ${{ steps.injection.outcome }}
+        run: |
+          test "$A" = "failure"
+          test "$B" = "failure"
+

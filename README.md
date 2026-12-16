@@ -434,6 +434,49 @@ reconflow mark --list -d example.com
 
 ---
 
+## GitHub Action
+
+Run reconflow on a schedule against assets you own or are authorized to test, and get a diff of what
+is new since the previous run. Results are kept between runs in the Actions cache.
+
+```yaml
+on:
+  schedule:
+    - cron: "0 6 * * *"
+
+jobs:
+  recon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ErenYeager1836/reconflow@action-v1
+        with:
+          domain: example.com
+          scope-file: scope.txt      # committed to your repository
+```
+
+The action runs the published container image, which bundles `subfinder`, `httpx`, `dnsx` and the
+other tools. Intrusive stages (`ports`, `vulns`) are skipped by default, and reconflow refuses any
+target that is not in your scope file.
+
+| Input | Default | Purpose |
+|---|---|---|
+| `domain` | required | Domain to scan; must be covered by the scope file |
+| `scope-file` | required | Scope file in your repository (inside the workspace) |
+| `stages` | `subdomains,dns,http` | Stages to run |
+| `skip` | `ports,vulns` | Stages to skip |
+| `rate` / `threads` | `30` / `10` | Politeness limits |
+| `version` | `0.5.0` | Container image tag |
+| `state` | `true` | Keep results between runs so the diff works |
+| `dry-run` | `false` | Print the plan and send no traffic |
+| `fail-on-change` | `false` | Fail the job when something new appears |
+
+Outputs: `changed` (`true` when this run found something new) and `output-dir`. The diff also appears
+in the job summary.
+
+**Responsible use.** Only scan assets you own or have written permission to test, and keep the scope
+file accurate. All inputs are validated before anything runs.
+
 ## Configuration (`reconflow.toml`)
 
 reconflow automatically checks `./reconflow.toml` and `~/.config/reconflow/reconflow.toml`. CLI flags always take precedence over configuration defaults.
